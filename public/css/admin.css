@@ -1,0 +1,453 @@
+/* Admin Console Styles */
+.admin-body {
+    min-height: 100vh;
+    background: var(--bg-dark);
+    overflow: auto;
+}
+
+.admin-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 20px 40px;
+    background: var(--bg-card);
+    backdrop-filter: blur(20px);
+    border-bottom: 1px solid var(--border-color);
+}
+
+.header-left {
+    display: flex;
+    align-items: center;
+    gap: 30px;
+}
+
+.back-link {
+    color: var(--text-secondary);
+    text-decoration: none;
+    font-size: 14px;
+    transition: color 0.2s;
+}
+
+.back-link:hover {
+    color: var(--primary);
+}
+
+.admin-header h1 {
+    font-size: 20px;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.header-right {
+    display: flex;
+    align-items: center;
+    gap: 15px;
+}
+
+.header-right .user-role {
+    font-size: 12px;
+    padding: 4px 10px;
+    border-radius: 12px;
+}
+
+.header-right .user-role.admin {
+    background: rgba(236, 72, 153, 0.3);
+    color: #f472b6;
+}
+
+.header-right .user-role.advanced {
+    background: rgba(59, 130, 246, 0.3);
+    color: #60a5fa;
+}
+
+/* Tab Navigation */
+.admin-tabs {
+    display: flex;
+    gap: 0;
+    padding: 0 40px;
+    background: var(--bg-card);
+    border-bottom: 1px solid var(--border-color);
+}
+
+.tab-btn {
+    padding: 16px 24px;
+    background: transparent;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--text-secondary);
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.2s;
+}
+
+.tab-btn:hover {
+    color: var(--text-primary);
+}
+
+.tab-btn.active {
+    color: var(--primary);
+    border-bottom-color: var(--primary);
+}
+
+.admin-main {
+    padding: 40px;
+    max-width: 1400px;
+    margin: 0 auto;
+}
+
+/* Panels */
+.panel {
+    background: var(--bg-card);
+    backdrop-filter: blur(20px);
+    border-radius: var(--radius);
+    border: 1px solid var(--border-color);
+    box-shadow: var(--shadow);
+}
+
+.tab-panel {
+    display: none;
+}
+
+.tab-panel.active {
+    display: block;
+}
+
+.panel-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 20px 24px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.panel-header h2 {
+    font-size: 16px;
+    font-weight: 600;
+}
+
+.panel-actions {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+}
+
+.panel-actions .action-btn {
+    padding: 8px 16px;
+    font-size: 13px;
+}
+
+.panel-actions .action-btn svg {
+    width: 16px;
+    height: 16px;
+}
+
+.warning-btn {
+    background: var(--warning);
+    color: var(--text-dark);
+}
+
+.warning-btn:hover:not(:disabled) {
+    background: #eab308;
+    transform: translateY(-1px);
+}
+
+.warning-btn:disabled {
+    background: var(--disabled);
+    color: var(--text-disabled);
+    cursor: not-allowed;
+    transform: none;
+}
+
+.panel-body {
+    padding: 24px;
+}
+
+/* Table Controls */
+.table-controls {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    margin-bottom: 16px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.select-all-label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-secondary);
+    font-size: 14px;
+    cursor: pointer;
+}
+
+.select-all-label input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+}
+
+.point-checkbox {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+}
+
+.selected-count {
+    color: var(--text-muted);
+    font-size: 13px;
+}
+
+/* Data Table */
+.data-table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.data-table th,
+.data-table td {
+    padding: 14px 16px;
+    text-align: left;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.data-table th {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
+.data-table td {
+    font-size: 14px;
+    color: var(--text-primary);
+}
+
+.data-table tbody tr {
+    transition: background 0.2s;
+}
+
+.data-table tbody tr:hover {
+    background: var(--bg-glass);
+}
+
+/* Color Badge */
+.color-badge {
+    display: inline-block;
+    padding: 4px 10px;
+    border-radius: 12px;
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.color-badge.red {
+    background: rgba(239, 68, 68, 0.3);
+    color: #f87171;
+}
+
+.color-badge.yellow {
+    background: rgba(234, 179, 8, 0.3);
+    color: #facc15;
+}
+
+.color-badge.blue {
+    background: rgba(59, 130, 246, 0.3);
+    color: #60a5fa;
+}
+
+.color-badge.green {
+    background: rgba(34, 197, 94, 0.3);
+    color: #4ade80;
+}
+
+/* Role Badge */
+.role-badge {
+    display: inline-block;
+    padding: 4px 10px;
+    border-radius: 12px;
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.role-badge.normal {
+    background: rgba(100, 116, 139, 0.3);
+    color: #94a3b8;
+}
+
+.role-badge.advanced {
+    background: rgba(59, 130, 246, 0.3);
+    color: #60a5fa;
+}
+
+.role-badge.admin {
+    background: rgba(236, 72, 153, 0.3);
+    color: #f472b6;
+}
+
+/* Log Type */
+.log-type {
+    display: inline-block;
+    padding: 4px 10px;
+    border-radius: 12px;
+    font-size: 12px;
+    font-weight: 500;
+    background: rgba(100, 116, 139, 0.3);
+    color: #94a3b8;
+}
+
+.log-type.login {
+    background: rgba(34, 197, 94, 0.3);
+    color: #4ade80;
+}
+
+.log-type.point_create {
+    background: rgba(59, 130, 246, 0.3);
+    color: #60a5fa;
+}
+
+.log-type.point_update {
+    background: rgba(234, 179, 8, 0.3);
+    color: #facc15;
+}
+
+.log-type.point_delete,
+.log-type.point_batch_delete {
+    background: rgba(239, 68, 68, 0.3);
+    color: #f87171;
+}
+
+.log-type.point_batch_import {
+    background: rgba(139, 92, 246, 0.3);
+    color: #a78bfa;
+}
+
+/* Log Filter */
+.log-filter {
+    padding: 8px 12px;
+    background: var(--bg-glass);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    color: var(--text-primary);
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.log-filter option {
+    background: var(--bg-dark);
+    color: var(--text-primary);
+}
+
+/* Table Actions */
+.table-actions {
+    display: flex;
+    gap: 8px;
+}
+
+.btn-sm {
+    padding: 6px 12px;
+    font-size: 12px;
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: all 0.2s;
+}
+
+.btn-edit {
+    background: rgba(59, 130, 246, 0.2);
+    color: #60a5fa;
+}
+
+.btn-edit:hover {
+    background: rgba(59, 130, 246, 0.4);
+}
+
+.btn-delete {
+    background: rgba(239, 68, 68, 0.2);
+    color: #f87171;
+}
+
+.btn-delete:hover {
+    background: rgba(239, 68, 68, 0.4);
+}
+
+/* Checkbox */
+.data-table input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    cursor: pointer;
+    accent-color: var(--primary);
+}
+
+/* Pagination */
+.pagination {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 15px;
+    margin-top: 20px;
+    padding-top: 20px;
+    border-top: 1px solid var(--border-color);
+}
+
+.page-btn {
+    padding: 8px 16px;
+    background: var(--bg-glass);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    color: var(--text-primary);
+    font-size: 13px;
+    cursor: pointer;
+    transition: all 0.2s;
+}
+
+.page-btn:hover {
+    background: var(--primary);
+    border-color: var(--primary);
+}
+
+.page-info {
+    color: var(--text-secondary);
+    font-size: 13px;
+}
+
+/* Loading */
+.loading {
+    text-align: center;
+    padding: 40px;
+    color: var(--text-secondary);
+}
+
+/* Responsive */
+@media (max-width: 768px) {
+    .admin-header {
+        flex-direction: column;
+        gap: 15px;
+        padding: 15px 20px;
+    }
+
+    .admin-tabs {
+        padding: 0 20px;
+        overflow-x: auto;
+    }
+
+    .admin-main {
+        padding: 20px;
+    }
+
+    .panel-header {
+        flex-direction: column;
+        gap: 15px;
+        align-items: flex-start;
+    }
+
+    .panel-actions {
+        flex-wrap: wrap;
+    }
+
+    .data-table {
+        display: block;
+        overflow-x: auto;
+    }
+}

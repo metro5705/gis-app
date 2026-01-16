@@ -1,0 +1,4 @@
+{"username":"admin","password":"$2a$10$DZTpVsZZLagHdYXdef/bwOcH1lkXak84/fKxe0JS.ffV8Cacgfbo.","role":"admin","created_at":{"$$date":1768306030624},"_id":"3Fkwxa8GJgbyQqFX"}
+{"username":"bob","password":"$2a$10$knrJ5RSWpk6KM8lFDCrafeq2RmXjfSEDLuBgqq638SUVc9agKsmJu","role":"normal","created_at":{"$$date":1768312252528},"_id":"LVs2cTkgeucqDuW2"}
+{"username":"jeff","password":"$2a$10$mshKiIqZt1uEjFnQvg0pguiGaY.heuU/L/frvGk0T/JFQQRnM9cxK","role":"advanced","created_at":{"$$date":1768311990864},"_id":"b5Rj2LNAugh6EblB"}
+{"$$indexCreated":{"fieldName":"username","unique":true,"sparse":false}}

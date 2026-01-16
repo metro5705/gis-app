@@ -1,0 +1,8 @@
+{"name":"d","color":"green","lng":111.872129,"lat":25.608048,"reporter":"","remark":"","creator_id":"3Fkwxa8GJgbyQqFX","created_at":{"$$date":1768488832746},"_id":"ACiaty4QO4ctCMQi"}
+{"name":"22","color":"green","lng":112.018553,"lat":25.632948,"reporter":"","remark":"","creator_id":"3Fkwxa8GJgbyQqFX","created_at":{"$$date":1768486174601},"_id":"OwooChgmHbCnyugs"}
+{"name":"1","color":"green","lng":111.899104,"lat":25.633321,"reporter":"2","remark":"2","creator_id":"3Fkwxa8GJgbyQqFX","created_at":{"$$date":1768489503813},"_id":"agh0ONU6L08W6a9y"}
+{"name":"111","color":"green","lng":111.835038,"lat":25.574996,"reporter":"22","remark":"22","creator_id":"3Fkwxa8GJgbyQqFX","created_at":{"$$date":1768486157659},"_id":"wEkVOlLcaHokXoLb"}
+{"$$deleted":true,"_id":"agh0ONU6L08W6a9y"}
+{"$$deleted":true,"_id":"ACiaty4QO4ctCMQi"}
+{"$$deleted":true,"_id":"OwooChgmHbCnyugs"}
+{"$$deleted":true,"_id":"wEkVOlLcaHokXoLb"}

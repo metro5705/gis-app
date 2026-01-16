@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>控制台 - GIS点位管理系统</title>
+    <meta name="description" content="GIS点位管理系统管理员控制台">
+    <link rel="stylesheet" href="css/style.css">
+    <link rel="stylesheet" href="css/admin.css">
+</head>
+
+<script>
+    // Apply saved theme immediately to prevent flash
+    (function () {
+        const savedTheme = localStorage.getItem('theme') || 'dark';
+        document.documentElement.setAttribute('data-theme', savedTheme);
+    })();
+</script>
+
+<body class="admin-body">
+    <!-- Header -->
+    <header class="admin-header">
+        <div class="header-left">
+            <a href="/" class="back-link">← 返回地图</a>
+            <h1>控制台</h1>
+        </div>
+        <div class="header-right">
+            <span class="username" id="username"></span>
+            <span class="user-role" id="userRoleBadge"></span>
+            <button class="logout-btn" id="logoutBtn">退出</button>
+        </div>
+    </header>
+
+    <!-- Tab Navigation -->
+    <nav class="admin-tabs">
+        <button class="tab-btn active" data-tab="points">点位管理</button>
+        <button class="tab-btn" data-tab="users" id="usersTabBtn">用户管理</button>
+        <button class="tab-btn" data-tab="logs" id="logsTabBtn">系统日志</button>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="admin-main">
+        <!-- Points Panel -->
+        <div class="panel tab-panel active" id="pointsPanel">
+            <div class="panel-header">
+                <h2>点位管理</h2>
+                <div class="panel-actions">
+                    <input type="file" id="importFile" accept=".json" style="display: none;">
+                    <button class="action-btn" id="importBtn">
+                        <svg viewBox="0 0 24 24" fill="currentColor">
+                            <path d="M9 16h6v-6h4l-7-7-7 7h4v6zm-4 2h14v2H5v-2z" />
+                        </svg>
+                        导入
+                    </button>
+                    <button class="action-btn" id="exportBtn">
+                        <svg viewBox="0 0 24 24" fill="currentColor">
+                            <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z" />
+                        </svg>
+                        导出
+                    </button>
+
+                    <button class="action-btn delete-btn" id="batchDeleteBtn" disabled>
+                        <svg viewBox="0 0 24 24" fill="currentColor">
+                            <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" />
+                        </svg>
+                        删除选中
+                    </button>
+                </div>
+            </div>
+            <div class="panel-body">
+                <div class="table-controls">
+                    <label class="select-all-label">
+                        <input type="checkbox" id="selectAllPoints">
+                        全选
+                    </label>
+                    <span class="selected-count" id="selectedCount">已选中 0 项</span>
+                </div>
+                <table class="data-table" id="pointsTable">
+                    <thead>
+                        <tr>
+                            <th width="40"></th>
+                            <th>名称</th>
+                            <th>进度</th>
+                            <th>经度</th>
+                            <th>纬度</th>
+                            <th>创建者</th>
+                            <th>创建时间</th>
+                            <th>操作</th>
+                        </tr>
+                    </thead>
+                    <tbody id="pointsTableBody">
+                        <!-- Dynamic content -->
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- Users Panel -->
+        <div class="panel tab-panel" id="usersPanel">
+            <div class="panel-header">
+                <h2>用户管理</h2>
+                <button class="action-btn add-btn" id="addUserBtn">
+                    <svg viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" />
+                    </svg>
+                    新增用户
+                </button>
+            </div>
+            <div class="panel-body">
+                <table class="data-table users-table" id="usersTable">
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>用户名</th>
+                            <th>角色</th>
+                            <th>创建时间</th>
+                            <th>操作</th>
+                        </tr>
+                    </thead>
+                    <tbody id="usersTableBody">
+                        <!-- Dynamic content -->
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- Logs Panel -->
+        <div class="panel tab-panel" id="logsPanel">
+            <div class="panel-header">
+                <h2>系统日志</h2>
+                <div class="panel-actions">
+                    <select id="logTypeFilter" class="log-filter">
+                        <option value="">全部类型</option>
+                        <option value="login">用户登录</option>
+                        <option value="point_create">创建点位</option>
+                        <option value="point_update">更新点位</option>
+                        <option value="point_delete">删除点位</option>
+                        <option value="point_batch_import">批量导入</option>
+                        <option value="point_batch_delete">批量删除</option>
+                        <option value="media_upload">上传媒体</option>
+                        <option value="media_delete">删除媒体</option>
+                        <option value="user_create">创建用户</option>
+                        <option value="user_update">更新用户</option>
+                        <option value="user_delete">删除用户</option>
+                    </select>
+                </div>
+            </div>
+            <div class="panel-body">
+                <table class="data-table logs-table" id="logsTable">
+                    <thead>
+                        <tr>
+                            <th>时间</th>
+                            <th>类型</th>
+                            <th>用户</th>
+                            <th>详情</th>
+                        </tr>
+                    </thead>
+                    <tbody id="logsTableBody">
+                        <!-- Dynamic content -->
+                    </tbody>
+                </table>
+                <div class="pagination" id="logsPagination"></div>
+            </div>
+        </div>
+    </main>
+
+    <!-- Add/Edit User Modal -->
+    <div class="modal" id="userModal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 id="userModalTitle">新增用户</h2>
+                <button class="close-btn" data-modal="userModal">&times;</button>
+            </div>
+            <form id="userForm">
+                <input type="hidden" id="userId">
+                <div class="form-group">
+                    <label for="userUsername">用户名</label>
+                    <input type="text" id="userUsername" required maxlength="50">
+                </div>
+                <div class="form-group">
+                    <label for="userPassword">密码</label>
+                    <input type="password" id="userPassword" autocomplete="new-password">
+                    <p class="hint" id="passwordHint" style="display: none;">留空表示不修改密码</p>
+                </div>
+                <div class="form-group">
+                    <label for="userRole">角色</label>
+                    <select id="userRole" required>
+                        <option value="normal">普通用户</option>
+                        <option value="advanced">高级用户</option>
+                        <option value="admin">管理员</option>
+                    </select>
+                </div>
+                <button type="submit" class="submit-btn">保存</button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Toast -->
+    <div class="toast" id="toast"></div>
+
+    <script src="js/api.js"></script>
+    <script src="js/admin.js"></script>
+</body>
+
+</html>
