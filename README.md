@@ -51,7 +51,17 @@ npm install
 ```
 
 ### 2. 启动服务
+启动前通过服务进程的环境变量配置高德地图 Web 凭据，不要把真实值写入源码：
+
 ```bash
+AMAP_WEB_KEY="<your-key>" AMAP_WEB_SECURITY_CODE="<your-security-code>" npm start
+```
+
+PowerShell：
+
+```powershell
+$env:AMAP_WEB_KEY = "<your-key>"
+$env:AMAP_WEB_SECURITY_CODE = "<your-security-code>"
 npm start
 ```
 
