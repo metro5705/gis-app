@@ -116,14 +116,6 @@
         },
 
         init() {
-            const amapForm = document.getElementById('amapSettingsForm');
-            if (amapForm) {
-                amapForm.addEventListener('submit', (e) => {
-                    e.preventDefault();
-                    this.handleAmapSubmit();
-                });
-            }
-
             const saveColorsBtn = document.getElementById('saveMarkerColorsBtn');
             if (saveColorsBtn) {
                 saveColorsBtn.addEventListener('click', () => this.handleMarkerColorsSave());
@@ -145,14 +137,6 @@
                 resetMapDisplayBtn.addEventListener('click', () => this.handleMapDisplayReset());
             }
 
-            const securityClear = document.getElementById('amapSecurityClear');
-            const securityInput = document.getElementById('amapSecurityInput');
-            if (securityClear && securityInput) {
-                securityClear.addEventListener('change', () => {
-                    securityInput.disabled = securityClear.checked;
-                    if (securityClear.checked) securityInput.value = '';
-                });
-            }
         },
 
         async load() {
@@ -206,15 +190,6 @@
             if (secEl) {
                 secEl.textContent = amap.has_security_code ? (amap.security_code_masked || '****') : '未设置';
             }
-            const keyInput = document.getElementById('amapKeyInput');
-            const secInput = document.getElementById('amapSecurityInput');
-            const secClear = document.getElementById('amapSecurityClear');
-            if (keyInput) keyInput.value = '';
-            if (secInput) {
-                secInput.value = '';
-                secInput.disabled = false;
-            }
-            if (secClear) secClear.checked = false;
         },
 
         renderMarkerColors() {
@@ -486,38 +461,6 @@
                     });
                 }
             });
-        },
-
-        async handleAmapSubmit() {
-            const keyInput = document.getElementById('amapKeyInput');
-            const secInput = document.getElementById('amapSecurityInput');
-            const secClear = document.getElementById('amapSecurityClear');
-            const payload = {};
-
-            if (keyInput && keyInput.value.trim()) {
-                payload.key = keyInput.value.trim();
-            }
-            if (secClear && secClear.checked) {
-                payload.security_code = '';
-            } else if (secInput && secInput.value.trim()) {
-                payload.security_code = secInput.value.trim();
-            }
-
-            if (Object.keys(payload).length === 0) {
-                showToast('请输入要修改的内容', 'warning');
-                return;
-            }
-
-            try {
-                const result = await api.updateAmapSettings(payload);
-                this.state.settings = result.settings;
-                this.renderAmapSection();
-                const info = document.getElementById('settingsUpdatedInfo');
-                if (info) info.textContent = formatUpdatedInfo(result.settings);
-                showToast('API 配置已保存', 'success');
-            } catch (err) {
-                showToast('保存失败: ' + (err.message || '未知错误'), 'error');
-            }
         },
 
         handleMarkerColorsReset() {
