@@ -1,0 +1,500 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>控制台 - GIS点位管理系统</title>
+    <meta name="description" content="GIS点位管理系统管理控制台">
+    <link rel="stylesheet" href="css/style.css?v=20260403b">
+    <link rel="stylesheet" href="css/admin.css?v=20260717a">
+</head>
+
+<script>
+    // Apply saved theme immediately to prevent flash
+    (function () {
+        const savedTheme = localStorage.getItem('theme') || 'dark';
+        document.documentElement.setAttribute('data-theme', savedTheme);
+    })();
+</script>
+
+<body class="admin-body">
+    <!-- Header -->
+    <header class="admin-header">
+        <div class="header-left">
+            <a href="/" class="back-link">← 返回地图</a>
+            <h1>控制台</h1>
+        </div>
+        <div class="header-right">
+            <button class="mode-toggle-btn" id="modeToggleBtn" type="button" style="display: none;">施工模式</button>
+            <span class="username" id="username"></span>
+            <span class="user-role" id="userRoleBadge"></span>
+        </div>
+    </header>
+
+    <!-- Tab Navigation -->
+    <nav class="admin-tabs">
+        <button class="tab-btn active" data-tab="dashboard" id="dashboardTabBtn">看板</button>
+        <button class="tab-btn" data-tab="points">点位管理</button>
+        <button class="tab-btn" data-tab="users" id="usersTabBtn">用户管理</button>
+        <button class="tab-btn" data-tab="logs" id="logsTabBtn">系统日志</button>
+        <button class="tab-btn" data-tab="recycleBin" id="recycleBinTabBtn" hidden>回收站</button>
+        <button class="tab-btn" data-tab="settings" id="settingsTabBtn">设置</button>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="admin-main">
+
+        <!-- Dashboard Panel -->
+        <div class="panel tab-panel active" id="dashboardPanel">
+            <div class="panel-header">
+                <h2>隐患整治看板</h2>
+            </div>
+            <div class="panel-body">
+                <div class="dashboard-section">
+                    <h3>进度汇总</h3>
+                    <div class="dashboard-grid" id="dashboardColorGrid"></div>
+                </div>
+                <div class="dashboard-section">
+                    <h3>派单状态汇总</h3>
+                    <div class="dashboard-grid" id="dashboardUrgencyGrid"></div>
+                </div>
+                <div class="dashboard-section" id="dashboardTrendSection">
+                    <h3>新增与完工统计</h3>
+                    <div class="dashboard-grid" id="dashboardTrendGrid"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Points Panel -->
+        <div class="panel tab-panel" id="pointsPanel">
+            <div class="panel-header">
+                <h2>点位管理</h2>
+                <div class="panel-actions">
+                    <input type="file" id="importFile" accept=".json,.xls,.xlsx" style="display: none;">
+                    <button class="action-btn" id="importBtn">
+                        <svg viewBox="0 0 24 24" fill="currentColor">
+                            <path d="M9 16h6v-6h4l-7-7-7 7h4v6zm-4 2h14v2H5v-2z" />
+                        </svg>
+                        导入
+                    </button>
+                    <button class="action-btn" id="exportAllBtn">
+                        <svg viewBox="0 0 24 24" fill="currentColor">
+                            <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z" />
+                        </svg>
+                        导出全部
+                    </button>
+                    <button class="action-btn" id="exportSelectedBtn" disabled>
+                        <svg viewBox="0 0 24 24" fill="currentColor">
+                            <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z" />
+                        </svg>
+                        导出所选
+                    </button>
+                    <select id="exportFormatSelect" class="export-format-select">
+                        <option value="" selected disabled>选择格式</option>
+                        <option value="json">JSON</option>
+                        <option value="xlsx">XLSX</option>
+                        <option value="xls">XLS</option>
+                    </select>
+
+                    <button class="action-btn" id="batchStatusBtn" disabled hidden>
+                        <svg viewBox="0 0 24 24" fill="currentColor">
+                            <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34a.9959.9959 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z" />
+                        </svg>
+                        批量修改
+                    </button>
+                    <button class="action-btn delete-btn" id="batchDeleteBtn" disabled>
+                        <svg viewBox="0 0 24 24" fill="currentColor">
+                            <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" />
+                        </svg>
+                        删除选中
+                    </button>
+                </div>
+            </div>
+            <div class="panel-body">
+                <div class="table-controls">
+                    <label class="select-all-label">
+                        <input type="checkbox" id="selectAllPoints">
+                        全选
+                    </label>
+                    <span class="selected-count" id="selectedCount">已选中 0 项</span>
+
+                    <div class="table-filters">
+                        <label class="filter-label points-search-label">搜索
+                            <input type="text" id="pointsSearchInput" class="points-search-input" placeholder="搜索名称/进度/派单状态/上报人/备注">
+                        </label>
+                        <label class="filter-label">进度
+                            <select id="pointsColorFilter" class="points-filter">
+                                <option value="">全部</option>
+                                <option value="green">已完工</option>
+                                <option value="yellow">待割接</option>
+                                <option value="blue">待施工</option>
+                                <option value="temporary">临时处理</option>
+                                <option value="red">无法完工</option>
+                            </select>
+                        </label>
+                        <label class="filter-label">派单状态
+                            <select id="pointsUrgencyFilter" class="points-filter">
+                                <option value="">全部</option>
+                                <option value="urgent">建设派单</option>
+                                <option value="important">维护派单</option>
+                                <option value="minor">待派单</option>
+                            </select>
+                        </label>
+                    </div>
+                </div>
+                <table class="data-table" id="pointsTable">
+                    <thead>
+                        <tr>
+                            <th width="72" class="selection-column">选中</th>
+                            <th class="acceptance-visible-column">在验收模式可见</th>
+                            <th>名称</th>
+                            <th>进度</th>
+                            <th class="urgency-column">派单状态</th>
+                            <th>经度</th>
+                            <th>纬度</th>
+                            <th>创建者</th>
+                            <th>创建时间</th>
+                            <th>完工时间</th>
+                            <th>定位</th>
+                        </tr>
+                    </thead>
+                    <tbody id="pointsTableBody">
+                        <!-- Dynamic content -->
+                    </tbody>
+                </table>
+                <div class="pagination" id="pointsPagination"></div>
+            </div>
+        </div>
+
+        <!-- Users Panel -->
+        <div class="panel tab-panel" id="usersPanel">
+            <div class="panel-header">
+                <h2>用户管理</h2>
+                <button class="action-btn add-btn" id="addUserBtn">
+                    <svg viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" />
+                    </svg>
+                    新增用户
+                </button>
+            </div>
+            <div class="panel-body">
+                <table class="data-table users-table" id="usersTable">
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>用户名</th>
+                            <th>角色</th>
+                            <th>创建时间</th>
+                            <th>最近登录</th>
+                            <th>操作</th>
+                        </tr>
+                    </thead>
+                    <tbody id="usersTableBody">
+                        <!-- Dynamic content -->
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- Logs Panel -->
+        <div class="panel tab-panel" id="logsPanel">
+            <div class="panel-header">
+                <h2>系统日志</h2>
+                <div class="panel-actions">
+                    <select id="logTypeFilter" class="log-filter">
+                        <option value="">全部类型</option>
+                        <option value="login">用户登录</option>
+                        <option value="logout">用户退出</option>
+                        <option value="point_create">创建点位</option>
+                        <option value="point_update">更新点位</option>
+                        <option value="point_delete">删除点位</option>
+                        <option value="point_batch_import">批量导入</option>
+                        <option value="point_batch_delete">批量删除</option>
+                        <option value="point_batch_status_update">批量修改</option>
+                        <option value="media_upload">上传媒体</option>
+                        <option value="media_delete">删除媒体</option>
+                        <option value="user_create">创建用户</option>
+                        <option value="user_update">更新用户</option>
+                        <option value="user_delete">删除用户</option>
+                        <option value="settings_update">系统设置</option>
+                    </select>
+                </div>
+            </div>
+            <div class="panel-body">
+                <table class="data-table logs-table" id="logsTable">
+                    <thead>
+                        <tr>
+                            <th>时间</th>
+                            <th>类型</th>
+                            <th>用户</th>
+                            <th>详情</th>
+                        </tr>
+                    </thead>
+                    <tbody id="logsTableBody">
+                        <!-- Dynamic content -->
+                    </tbody>
+                </table>
+                <div class="pagination" id="logsPagination"></div>
+            </div>
+        </div>
+
+        <!-- Recycle Bin Panel (admin only) -->
+        <div class="panel tab-panel" id="recycleBinPanel">
+            <div class="panel-header">
+                <h2>回收站</h2>
+                <div class="panel-actions">
+                    <button class="action-btn" id="refreshRecycleBinBtn">刷新</button>
+                </div>
+            </div>
+            <div class="panel-body">
+                <p class="recycle-bin-hint">删除的点位及单独删除的图片/视频会保留在此处。还原点位时会同时还原其媒体；永久删除后无法恢复。</p>
+                <div class="recycle-table-wrap">
+                    <table class="data-table recycle-table" id="recycleBinTable">
+                        <thead>
+                            <tr>
+                                <th>类型</th>
+                                <th>内容</th>
+                                <th>所属点位</th>
+                                <th>删除人</th>
+                                <th>删除时间</th>
+                                <th>操作</th>
+                            </tr>
+                        </thead>
+                        <tbody id="recycleBinTableBody">
+                            <tr><td colspan="6" class="loading">暂无数据</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- Settings Panel (admin only) -->
+        <div class="panel tab-panel" id="settingsPanel">
+            <div class="panel-header">
+                <h2>系统设置</h2>
+                <div class="panel-actions">
+                    <span class="settings-updated-info" id="settingsUpdatedInfo"></span>
+                </div>
+            </div>
+            <div class="panel-body settings-panel-body">
+
+                <!-- Section 1: 高德地图 API 配置 -->
+                <section class="settings-section">
+                    <h3>高德地图 API 配置</h3>
+                    <p class="settings-section-desc">配置高德地图 JS API 的 Key 与安全密钥（SecurityJsCode）。保存后仅显示后4位，其余以 * 替换；输入框留空保存表示不修改原值。</p>
+                    <form id="amapSettingsForm" class="settings-form">
+                        <div class="form-group">
+                            <label for="amapKeyInput">API Key</label>
+                            <div class="amap-key-row">
+                                <input type="text" id="amapKeyInput" placeholder="输入新的 API Key" autocomplete="off">
+                            </div>
+                            <p class="hint">当前已保存：<span class="amap-current-value" id="amapKeyCurrent">-</span></p>
+                        </div>
+                        <div class="form-group">
+                            <label for="amapSecurityInput">安全密钥 (SecurityJsCode)</label>
+                            <div class="amap-key-row">
+                                <input type="text" id="amapSecurityInput" placeholder="输入新的安全密钥" autocomplete="off">
+                            </div>
+                            <p class="hint">当前已保存：<span class="amap-current-value" id="amapSecurityCurrent">-</span></p>
+                            <label class="checkbox-label amap-clear-toggle">
+                                <input type="checkbox" id="amapSecurityClear">
+                                <span>清空安全密钥</span>
+                            </label>
+                        </div>
+                        <button type="submit" class="submit-btn">保存 API 配置</button>
+                    </form>
+                </section>
+
+                <!-- Section 2: 点位图标颜色 -->
+                <section class="settings-section">
+                    <h3>点位图标颜色</h3>
+                    <p class="settings-section-desc">修改每个图标的<b>外圈</b>（大圆主色）和<b>内圈</b>（高光小圆）颜色。可点击色块选择或直接输入十六进制色值，右侧实时预览。点击"保存颜色配置"将写入 SVG 文件并立即生效。</p>
+                    <div class="marker-colors-grid" id="markerColorsGrid"></div>
+                    <div class="settings-actions">
+                        <button type="button" class="action-btn reset-btn" id="resetMarkerColorsBtn">恢复默认颜色</button>
+                        <button type="button" class="submit-btn" id="saveMarkerColorsBtn">保存颜色配置</button>
+                    </div>
+                </section>
+
+                <!-- Section 3: 匹配规则 -->
+                <section class="settings-section">
+                    <h3>点位图标匹配规则</h3>
+                    <p class="settings-section-desc">为每个图标配置匹配规则：当点位的进度状态/派单状态满足规则时使用该图标。启用后可添加 1-2 个条件，多条件间可选择<b>且(AND)</b>或<b>或(OR)</b>关系。多条规则按从上到下顺序匹配，第一个命中的图标生效；未启用或都不匹配时回退到默认映射。</p>
+                    <div class="marker-rules-list" id="markerRulesList"></div>
+                    <div class="settings-actions">
+                        <button type="button" class="submit-btn" id="saveMarkerRulesBtn">保存匹配规则</button>
+                    </div>
+                </section>
+
+                <!-- Section 4: 地图显示 -->
+                <section class="settings-section">
+                    <h3>地图显示</h3>
+                    <p class="settings-section-desc">调整地图界面中点位标签的显示策略与缩放级别指示器。保存后<b>需刷新地图页面</b>生效（这些配置在地图页加载时读取）。</p>
+                    <form id="mapDisplayForm" class="settings-form map-display-form" autocomplete="off">
+                        <div class="form-group map-display-checkbox-group">
+                            <label class="checkbox-label">
+                                <input type="checkbox" id="mapDisplayZoomIndicatorVisible">
+                                <span>显示缩放级别指示器</span>
+                            </label>
+                            <p class="hint">在地图右下角显示当前缩放级别与标签显示状态。</p>
+                        </div>
+                        <div class="form-group map-display-checkbox-group">
+                            <label class="checkbox-label">
+                                <input type="checkbox" id="mapDisplayAlwaysShowLabels">
+                                <span>始终显示点位标签</span>
+                            </label>
+                            <p class="hint">勾选后无视下方缩放阈值，所有点位的文字标签永远显示（不推荐在点位极多时启用）。</p>
+                        </div>
+                        <div class="form-group">
+                            <label for="mapDisplayLabelThreshold">标签隐藏缩放阈值</label>
+                            <div class="map-display-number-row">
+                                <input type="number" id="mapDisplayLabelThreshold" min="3" max="20" step="1">
+                                <span class="map-display-number-hint">当缩放级别低于此值且未勾选"始终显示"时，隐藏点位标签</span>
+                            </div>
+                        </div>
+                        <div class="form-group">
+                            <label for="mapDisplayCullingThreshold">视口裁剪点位阈值</label>
+                            <div class="map-display-number-row">
+                                <input type="number" id="mapDisplayCullingThreshold" min="0" max="5000" step="10">
+                                <span class="map-display-number-hint">点位总数超过此值时启用视口裁剪（仅显示当前可见区域内的点位）</span>
+                            </div>
+                        </div>
+                        <div class="settings-actions">
+                            <button type="button" class="action-btn reset-btn" id="resetMapDisplayBtn">恢复默认</button>
+                            <button type="button" class="submit-btn" id="saveMapDisplayBtn">保存地图显示配置</button>
+                        </div>
+                    </form>
+                </section>
+
+            </div>
+        </div>
+    </main>
+
+    <!-- Add/Edit User Modal -->
+    <div class="modal" id="userModal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 id="userModalTitle">新增用户</h2>
+                <button class="close-btn" data-modal="userModal">×</button>
+            </div>
+            <form id="userForm">
+                <input type="hidden" id="userId">
+                <div class="form-group">
+                    <label for="userUsername">用户名</label>
+                    <input type="text" id="userUsername" required maxlength="50">
+                </div>
+                <div class="form-group">
+                    <label for="userPassword">密码</label>
+                    <input type="password" id="userPassword" autocomplete="new-password">
+                    <p class="hint" id="passwordHint" style="display: none;">留空表示不修改密码</p>
+                </div>
+                <div class="form-group">
+                    <label for="userRole">角色</label>
+                    <select id="userRole" required>
+                        <option value="normal">普通用户</option>
+                        <option value="advanced">高级用户</option>
+                        <option value="admin">管理员</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>地域标签</label>
+                    <div class="region-checkbox-grid" id="userRegions"></div>
+                </div>
+                <div class="form-group">
+                    <label for="userDefaultRegion">默认地域</label>
+                    <select id="userDefaultRegion" required></select>
+                </div>
+                <button type="submit" class="submit-btn">保存</button>
+            </form>
+        </div>
+    </div>
+
+    <div class="modal" id="pointRegionModal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2>修改点位地域</h2>
+                <button class="close-btn" data-modal="pointRegionModal">×</button>
+            </div>
+            <form id="pointRegionForm">
+                <input type="hidden" id="pointRegionPointId">
+                <div class="form-group">
+                    <label for="pointRegionSelect">地域</label>
+                    <select id="pointRegionSelect" required></select>
+                </div>
+                <button type="submit" class="submit-btn">保存</button>
+            </form>
+        </div>
+    </div>
+
+    <div class="modal" id="batchStatusModal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2>批量修改点位</h2>
+                <button class="close-btn" data-modal="batchStatusModal">×</button>
+            </div>
+            <form id="batchStatusForm">
+                <p class="hint" id="batchStatusSelectedHint">已选中 0 个点位</p>
+                <div class="form-group">
+                    <label class="checkbox-label batch-status-toggle" for="batchStatusProgressEnabled">
+                        <input type="checkbox" id="batchStatusProgressEnabled">
+                        <span>修改进度状态</span>
+                    </label>
+                    <label for="batchStatusProgress">进度状态</label>
+                    <select id="batchStatusProgress" required disabled></select>
+                </div>
+                <div class="form-group" id="batchStatusUrgencyGroup">
+                    <label class="checkbox-label batch-status-toggle" for="batchStatusUrgencyEnabled">
+                        <input type="checkbox" id="batchStatusUrgencyEnabled">
+                        <span>修改派单状态</span>
+                    </label>
+                    <label for="batchStatusUrgency">派单状态</label>
+                    <select id="batchStatusUrgency" required disabled>
+                        <option value="urgent">建设派单</option>
+                        <option value="important">维护派单</option>
+                        <option value="minor" selected>待派单</option>
+                    </select>
+                </div>
+                <button type="submit" class="submit-btn">保存</button>
+            </form>
+        </div>
+    </div>
+
+    <div class="modal" id="dashboardDetailModal">
+        <div class="modal-content dashboard-detail-modal">
+            <div class="modal-header">
+                <h2 id="dashboardDetailTitle">点位明细</h2>
+                <button class="close-btn" data-modal="dashboardDetailModal">×</button>
+            </div>
+            <div class="panel-body">
+                <table class="data-table" id="dashboardDetailTable">
+                    <thead>
+                        <tr>
+                            <th class="detail-name-column">名称</th>
+                            <th class="detail-progress-column">进度</th>
+                            <th class="detail-urgency-column">派单状态</th>
+                            <th class="detail-lng-column">经度</th>
+                            <th class="detail-lat-column">纬度</th>
+                            <th class="detail-creator-column">创建者</th>
+                            <th id="dashboardDetailTimeHeader" class="detail-time-column">创建时间</th>
+                            <th class="detail-action-column">定位</th>
+                        </tr>
+                    </thead>
+                    <tbody id="dashboardDetailTableBody"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast -->
+<div class="toast-container" id="toast"></div>
+
+    <script src="js/view-mode.js?v=20260410a"></script>
+    <script src="js/acceptance-workload.js?v=20260410a"></script>
+    <script src="js/api.js?v=20260717a"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <script src="js/settings.js?v=20260618b"></script>
+    <script src="js/admin.js?v=20260717a"></script>
+</body>
+
+</html>

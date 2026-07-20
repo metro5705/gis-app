@@ -1,0 +1,9 @@
+{
+  "version_name": "0.0.5",
+  "version_code": 5,
+  "apk_file": "gis-app-android-0.0.5.apk",
+  "sha256": "2c6ec58b2f02281285a5fe0b3ef393507b160aa81cdac227c8dade036f6657d9",
+  "size_bytes": 39125707,
+  "release_notes": "新增管理员回收站，支持点位和媒体还原或永久删除；Android 增加地图当前位置显示及新增点位 WGS84 定位填充",
+  "published_at": "2026-07-17T04:55:09.040Z"
+}

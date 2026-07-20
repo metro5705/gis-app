@@ -1,0 +1,116 @@
+const express = require('express');
+const cors = require('cors');
+const path = require('path');
+const helmet = require('helmet');
+const rateLimit = require('express-rate-limit');
+const compression = require('compression');
+
+const { authenticate } = require('./middleware/auth');
+const { getLoginAttemptKey } = require('./lib/login-rate-limit');
+const authRoutes = require('./routes/auth');
+const userRoutes = require('./routes/users');
+const pointRoutes = require('./routes/points');
+const logRoutes = require('./routes/logs');
+const settingsRoutes = require('./routes/settings');
+const systemRoutes = require('./routes/system');
+const recycleBinRoutes = require('./routes/recycle-bin');
+
+const app = express();
+const PORT = process.env.PORT || 3000;
+const MAX_MEDIA_SIZE_MB = 100;
+
+// Only the local Nginx reverse proxy may supply the client IP headers.
+app.set('trust proxy', 'loopback');
+
+// Security Headers (M1 fix)
+// Configured for Amap compatibility (requires unsafe-eval, blob workers, etc.)
+app.use(helmet({
+    contentSecurityPolicy: {
+        directives: {
+            defaultSrc: ["'self'"],
+            scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'", "webapi.amap.com", "restapi.amap.com", "cdn.jsdelivr.net", "*.amap.com", "blob:"],
+            workerSrc: ["'self'", "blob:"],
+            styleSrc: ["'self'", "'unsafe-inline'", "fonts.googleapis.com"],
+            imgSrc: ["'self'", "data:", "blob:", "*"],
+            fontSrc: ["'self'", "fonts.gstatic.com"],
+            connectSrc: ["*"], // Allow all connections for map tiles/data
+            upgradeInsecureRequests: null // Keep HTTP assets from being forced to HTTPS.
+        }
+    },
+    crossOriginEmbedderPolicy: false
+}));
+
+// CORS Configuration (H2 fix)
+const corsOptions = {
+    origin: process.env.CORS_ORIGIN || '*', // Set to specific domain in production
+    methods: ['GET', 'POST', 'PUT', 'DELETE'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Client-Device-Id'],
+    credentials: true,
+    maxAge: 86400 // 24 hours
+};
+app.use(cors(corsOptions));
+
+// Rate Limiting (H3 fix)
+const generalLimiter = rateLimit({
+    windowMs: 60 * 1000, // 1 minute
+    max: 100, // 100 requests per minute
+    message: { error: '请求过于频繁，请稍后再试' },
+    standardHeaders: true,
+    legacyHeaders: false
+});
+
+const loginLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, // 15 minutes
+    max: 5, // 5 login attempts
+    message: { error: '登录失败次数过多，请15分钟后再试' },
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: getLoginAttemptKey,
+    skipSuccessfulRequests: true
+});
+
+app.use('/api', generalLimiter);
+app.use('/api/auth/login', loginLimiter);
+
+// Enable Gzip compression (quick win for performance)
+app.use(compression());
+
+// Body parsing
+app.use(express.json({ limit: '50mb' }));
+app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+
+// Static files with 1 day cache
+app.use(express.static(path.join(__dirname, 'public'), {
+    maxAge: '1d', // Cache static assets for 1 day
+    etag: true
+}));
+
+// Auth middleware (sets req.user if valid token)
+app.use(authenticate);
+
+// API Routes
+app.use('/api', systemRoutes);
+app.use('/api/auth', authRoutes);
+app.use('/api/users', userRoutes);
+app.use('/api/points', pointRoutes);
+app.use('/api/logs', logRoutes);
+app.use('/api/settings', settingsRoutes);
+app.use('/api/recycle-bin', recycleBinRoutes);
+
+// Error handling (including multer errors)
+app.use((err, req, res, next) => {
+    console.error(err.stack);
+
+    // Handle multer errors
+    if (err.code === 'LIMIT_FILE_SIZE') {
+        return res.status(400).json({ error: `文件大小超过限制（最大${MAX_MEDIA_SIZE_MB}MB）` });
+        return res.status(400).json({ error: `文件大小超过限制（最大${MAX_MEDIA_SIZE_MB}MB）` });
+    }
+
+    res.status(500).json({ error: err.message || '服务器错误' });
+});
+
+// Start server
+app.listen(PORT, () => {
+    console.log(`GIS Point App running at http://localhost:${PORT}`);
+});

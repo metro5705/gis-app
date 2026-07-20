@@ -1,0 +1,661 @@
+﻿// Settings Panel - 系统设置页面逻辑（仅管理员可见）
+(function () {
+    'use strict';
+
+    const DEFAULT_MARKER_COLORS = {
+        green: { outer: '#4CAF50', inner: '#7BC67E' },
+        yellow: { outer: '#F0C830', inner: '#F5DC60' },
+        blue: { outer: '#3B82F6', inner: '#93C5FD' },
+        orange: { outer: '#F07830', inner: '#F5A060' },
+        magenta: { outer: '#F40BDC', inner: '#FA8FEF' },
+        gray: { outer: '#8E98A3', inner: '#B6BEC6' }
+    };
+
+    const MARKER_LABELS = {
+        green: '已完工 / 验收通过',
+        yellow: '待割接 / 待派单 / 待验收',
+        blue: '待施工 / 临时处理',
+        orange: '维护派单 / 验收需整改',
+        magenta: '建设派单',
+        gray: '无法完工'
+    };
+
+    const MARKER_ORDER = ['green', 'yellow', 'blue', 'orange', 'magenta', 'gray'];
+
+    const RULE_FIELD_LABELS = {
+        color: '进度状态',
+        urgency: '派单状态',
+        acceptance_status: '验收状态'
+    };
+
+    const RULE_FIELD_OPTIONS = {
+        color: [
+            { value: 'green', label: '已完工' },
+            { value: 'yellow', label: '待割接' },
+            { value: 'blue', label: '待施工' },
+            { value: 'temporary', label: '临时处理' },
+            { value: 'red', label: '无法完工' }
+        ],
+        urgency: [
+            { value: 'urgent', label: '建设派单' },
+            { value: 'important', label: '维护派单' },
+            { value: 'minor', label: '待派单' }
+        ],
+        acceptance_status: [
+            { value: 'pending_acceptance', label: '待验收' },
+            { value: 'rectification_required', label: '验收需整改' },
+            { value: 'accepted', label: '验收通过' }
+        ]
+    };
+
+    const STICK_COLOR = '#3D6B78';
+
+    // 地图显示默认配置（与后端 lib/system-settings.js 保持一致）
+    const DEFAULT_MAP_DISPLAY = {
+        zoom_indicator_visible: true,
+        label_hide_zoom_threshold: 11,
+        viewport_culling_threshold: 150,
+        always_show_labels: false
+    };
+    const MAP_DISPLAY_LIMITS = {
+        label_hide_zoom_threshold: { min: 3, max: 20 },
+        viewport_culling_threshold: { min: 0, max: 5000 }
+    };
+
+    function clampInt(value, fallback, limit) {
+        const num = Number(value);
+        if (!Number.isFinite(num)) return fallback;
+        let intVal = Math.floor(num);
+        if (limit && Number.isFinite(limit.min) && intVal < limit.min) intVal = limit.min;
+        if (limit && Number.isFinite(limit.max) && intVal > limit.max) intVal = limit.max;
+        return intVal;
+    }
+
+    function escapeHtml(value) {
+        const str = String(value == null ? '' : value);
+        return str
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function isValidHex(value) {
+        return /^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$/.test(String(value || ''));
+    }
+
+    function normalizeHex(value, fallback) {
+        return isValidHex(value) ? String(value).toUpperCase() : fallback;
+    }
+
+    function buildMarkerSvg(outer, inner) {
+        return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 240" width="60" height="72">
+  <rect x="93" y="118" width="14" height="100" rx="7" fill="${STICK_COLOR}"/>
+  <circle cx="100" cy="80" r="49" fill="${outer}"/>
+  <circle cx="83" cy="62" r="14" fill="${inner}" opacity="0.55"/>
+</svg>`;
+    }
+
+    function formatUpdatedInfo(settings) {
+        if (!settings || !settings.updated_at) return '';
+        const date = new Date(settings.updated_at);
+        if (Number.isNaN(date.getTime())) return '';
+        const time = date.toLocaleString('zh-CN');
+        const user = settings.updated_by || '未知';
+        return `最近更新：${time} · ${user}`;
+    }
+
+    const SettingsPanel = {
+        state: {
+            loaded: false,
+            settings: null,
+            editingColors: {},
+            editingRules: [],
+            editingMapDisplay: {}
+        },
+
+        init() {
+            const amapForm = document.getElementById('amapSettingsForm');
+            if (amapForm) {
+                amapForm.addEventListener('submit', (e) => {
+                    e.preventDefault();
+                    this.handleAmapSubmit();
+                });
+            }
+
+            const saveColorsBtn = document.getElementById('saveMarkerColorsBtn');
+            if (saveColorsBtn) {
+                saveColorsBtn.addEventListener('click', () => this.handleMarkerColorsSave());
+            }
+            const resetColorsBtn = document.getElementById('resetMarkerColorsBtn');
+            if (resetColorsBtn) {
+                resetColorsBtn.addEventListener('click', () => this.handleMarkerColorsReset());
+            }
+            const saveRulesBtn = document.getElementById('saveMarkerRulesBtn');
+            if (saveRulesBtn) {
+                saveRulesBtn.addEventListener('click', () => this.handleMarkerRulesSave());
+            }
+            const saveMapDisplayBtn = document.getElementById('saveMapDisplayBtn');
+            if (saveMapDisplayBtn) {
+                saveMapDisplayBtn.addEventListener('click', () => this.handleMapDisplaySave());
+            }
+            const resetMapDisplayBtn = document.getElementById('resetMapDisplayBtn');
+            if (resetMapDisplayBtn) {
+                resetMapDisplayBtn.addEventListener('click', () => this.handleMapDisplayReset());
+            }
+
+            const securityClear = document.getElementById('amapSecurityClear');
+            const securityInput = document.getElementById('amapSecurityInput');
+            if (securityClear && securityInput) {
+                securityClear.addEventListener('change', () => {
+                    securityInput.disabled = securityClear.checked;
+                    if (securityClear.checked) securityInput.value = '';
+                });
+            }
+        },
+
+        async load() {
+            try {
+                const data = await api.getSettings();
+                this.state.settings = data;
+                this.state.editingColors = JSON.parse(JSON.stringify(data.marker_colors || DEFAULT_MARKER_COLORS));
+                this.state.editingRules = JSON.parse(JSON.stringify(data.marker_rules || []));
+                this.state.editingMapDisplay = this.normalizeMapDisplay(data.map_display);
+                this.state.loaded = true;
+                this.renderAll();
+            } catch (err) {
+                showToast('加载设置失败: ' + (err.message || '未知错误'), 'error');
+            }
+        },
+
+        normalizeMapDisplay(input) {
+            const src = (input && typeof input === 'object') ? input : {};
+            return {
+                zoom_indicator_visible: src.zoom_indicator_visible !== false,
+                label_hide_zoom_threshold: clampInt(
+                    src.label_hide_zoom_threshold,
+                    DEFAULT_MAP_DISPLAY.label_hide_zoom_threshold,
+                    MAP_DISPLAY_LIMITS.label_hide_zoom_threshold
+                ),
+                viewport_culling_threshold: clampInt(
+                    src.viewport_culling_threshold,
+                    DEFAULT_MAP_DISPLAY.viewport_culling_threshold,
+                    MAP_DISPLAY_LIMITS.viewport_culling_threshold
+                ),
+                always_show_labels: !!src.always_show_labels
+            };
+        },
+
+        renderAll() {
+            this.renderAmapSection();
+            this.renderMarkerColors();
+            this.renderMarkerRules();
+            this.renderMapDisplay();
+            const info = document.getElementById('settingsUpdatedInfo');
+            if (info) info.textContent = formatUpdatedInfo(this.state.settings);
+        },
+
+        renderAmapSection() {
+            const amap = (this.state.settings && this.state.settings.amap) || {};
+            const keyEl = document.getElementById('amapKeyCurrent');
+            const secEl = document.getElementById('amapSecurityCurrent');
+            if (keyEl) {
+                keyEl.textContent = amap.has_key ? (amap.key_masked || '****') : '未设置';
+            }
+            if (secEl) {
+                secEl.textContent = amap.has_security_code ? (amap.security_code_masked || '****') : '未设置';
+            }
+            const keyInput = document.getElementById('amapKeyInput');
+            const secInput = document.getElementById('amapSecurityInput');
+            const secClear = document.getElementById('amapSecurityClear');
+            if (keyInput) keyInput.value = '';
+            if (secInput) {
+                secInput.value = '';
+                secInput.disabled = false;
+            }
+            if (secClear) secClear.checked = false;
+        },
+
+        renderMarkerColors() {
+            const grid = document.getElementById('markerColorsGrid');
+            if (!grid) return;
+            const colors = this.state.editingColors;
+            grid.innerHTML = MARKER_ORDER.map(key => {
+                const color = colors[key] || DEFAULT_MARKER_COLORS[key];
+                const label = MARKER_LABELS[key] || key;
+                return `
+                    <div class="marker-color-card" data-marker-key="${escapeHtml(key)}">
+                        <div class="marker-color-header">
+                            <span class="marker-color-name">${escapeHtml(label)}</span>
+                            <span class="marker-color-key">${escapeHtml(key)}</span>
+                        </div>
+                        <div class="marker-color-body">
+                            <div class="marker-color-fields">
+                                <div class="marker-color-field">
+                                    <label>外圈（大圆）</label>
+                                    <div class="color-input-group">
+                                        <input type="color" class="color-picker" data-role="outer" value="${escapeHtml(color.outer)}">
+                                        <input type="text" class="color-hex" data-role="outer" value="${escapeHtml(color.outer.toUpperCase())}" maxlength="7">
+                                    </div>
+                                </div>
+                                <div class="marker-color-field">
+                                    <label>内圈（高光）</label>
+                                    <div class="color-input-group">
+                                        <input type="color" class="color-picker" data-role="inner" value="${escapeHtml(color.inner)}">
+                                        <input type="text" class="color-hex" data-role="inner" value="${escapeHtml(color.inner.toUpperCase())}" maxlength="7">
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="marker-color-preview" data-role="preview">${buildMarkerSvg(color.outer, color.inner)}</div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            grid.querySelectorAll('.marker-color-card').forEach(card => {
+                const key = card.dataset.markerKey;
+                const outerPicker = card.querySelector('.color-picker[data-role="outer"]');
+                const outerHex = card.querySelector('.color-hex[data-role="outer"]');
+                const innerPicker = card.querySelector('.color-picker[data-role="inner"]');
+                const innerHex = card.querySelector('.color-hex[data-role="inner"]');
+                const preview = card.querySelector('[data-role="preview"]');
+
+                const updatePreview = () => {
+                    const outer = normalizeHex(outerPicker.value, DEFAULT_MARKER_COLORS[key].outer);
+                    const inner = normalizeHex(innerPicker.value, DEFAULT_MARKER_COLORS[key].inner);
+                    preview.innerHTML = buildMarkerSvg(outer, inner);
+                    this.state.editingColors[key] = { outer, inner };
+                };
+
+                outerPicker.addEventListener('input', () => {
+                    outerHex.value = outerPicker.value.toUpperCase();
+                    updatePreview();
+                });
+                innerPicker.addEventListener('input', () => {
+                    innerHex.value = innerPicker.value.toUpperCase();
+                    updatePreview();
+                });
+                outerHex.addEventListener('input', () => {
+                    if (isValidHex(outerHex.value)) {
+                        outerPicker.value = outerHex.value;
+                        updatePreview();
+                    }
+                });
+                innerHex.addEventListener('input', () => {
+                    if (isValidHex(innerHex.value)) {
+                        innerPicker.value = innerHex.value;
+                        updatePreview();
+                    }
+                });
+                outerHex.addEventListener('blur', () => {
+                    if (!isValidHex(outerHex.value)) {
+                        outerHex.value = outerPicker.value.toUpperCase();
+                    }
+                });
+                innerHex.addEventListener('blur', () => {
+                    if (!isValidHex(innerHex.value)) {
+                        innerHex.value = innerPicker.value.toUpperCase();
+                    }
+                });
+            });
+        },
+
+        renderMarkerRules() {
+            const list = document.getElementById('markerRulesList');
+            if (!list) return;
+            const rules = this.state.editingRules;
+            list.innerHTML = MARKER_ORDER.map(key => {
+                const rule = rules.find(r => r.markerKey === key) || {
+                    markerKey: key,
+                    enabled: false,
+                    logic: 'and',
+                    conditions: []
+                };
+                return this.buildRuleCardHtml(rule);
+            }).join('');
+
+            list.querySelectorAll('.marker-rule-card').forEach(card => {
+                this.bindRuleCardEvents(card);
+            });
+        },
+
+        buildRuleCardHtml(rule) {
+            const key = rule.markerKey;
+            const label = MARKER_LABELS[key] || key;
+            const enabled = !!rule.enabled;
+            const logic = rule.logic === 'or' ? 'or' : 'and';
+            const conditions = Array.isArray(rule.conditions) ? rule.conditions : [];
+            const color = (this.state.editingColors[key] || DEFAULT_MARKER_COLORS[key]);
+
+            const conditionsHtml = conditions.map((cond, idx) => {
+                return this.buildConditionRowHtml(cond, idx, conditions.length, logic);
+            }).join('');
+
+            return `
+                <div class="marker-rule-card" data-marker-key="${escapeHtml(key)}">
+                    <div class="marker-rule-header">
+                        <label class="checkbox-label marker-rule-toggle">
+                            <input type="checkbox" data-role="enabled" ${enabled ? 'checked' : ''}>
+                            <span class="marker-rule-name">${escapeHtml(label)}</span>
+                        </label>
+                        <span class="marker-rule-key">${escapeHtml(key)}</span>
+                        <div class="marker-rule-mini-preview" data-role="preview">${buildMarkerSvg(color.outer, color.inner)}</div>
+                    </div>
+                    <div class="marker-rule-body" ${enabled ? '' : 'style="display:none"'}>
+                        <div class="marker-rule-conditions" data-role="conditions">
+                            ${conditionsHtml}
+                        </div>
+                        <div class="marker-rule-actions">
+                            <button type="button" class="btn-sm btn-add-condition" data-role="add-condition">+ 添加条件</button>
+                        </div>
+                        <p class="hint marker-rule-hint">最多 2 个条件。多条件间关系：
+                            <select class="rule-logic-select" data-role="logic">
+                                <option value="and" ${logic === 'and' ? 'selected' : ''}>且 (AND)</option>
+                                <option value="or" ${logic === 'or' ? 'selected' : ''}>或 (OR)</option>
+                            </select>
+                        </p>
+                    </div>
+                </div>
+            `;
+        },
+
+        buildConditionRowHtml(cond, idx, total, logic) {
+            const field = cond.field || 'color';
+            const value = cond.value || '';
+            const fieldOptions = Object.keys(RULE_FIELD_LABELS).map(f => {
+                const matchedValueOptions = RULE_FIELD_OPTIONS[f] || [];
+                const valueMatched = matchedValueOptions.some(o => o.value === value);
+                return `<option value="${escapeHtml(f)}" ${f === field ? 'selected' : ''}>${escapeHtml(RULE_FIELD_LABELS[f])}</option>`;
+            }).join('');
+            const valueOptions = (RULE_FIELD_OPTIONS[field] || []).map(o => {
+                return `<option value="${escapeHtml(o.value)}" ${o.value === value ? 'selected' : ''}>${escapeHtml(o.label)}</option>`;
+            }).join('');
+            const logicLabel = idx === 0 ? '' : `<span class="condition-logic">${logic === 'or' ? '或' : '且'}</span>`;
+            return `
+                <div class="condition-row" data-role="condition" data-index="${idx}">
+                    ${logicLabel}
+                    <select class="condition-field" data-role="field">${fieldOptions}</select>
+                    <select class="condition-value" data-role="value">${valueOptions}</select>
+                    <button type="button" class="btn-sm btn-delete-condition" data-role="delete-condition" title="删除条件">×</button>
+                </div>
+            `;
+        },
+
+        bindRuleCardEvents(card) {
+            const key = card.dataset.markerKey;
+            const enabledCheckbox = card.querySelector('[data-role="enabled"]');
+            const body = card.querySelector('.marker-rule-body');
+            const conditionsContainer = card.querySelector('[data-role="conditions"]');
+            const addBtn = card.querySelector('[data-role="add-condition"]');
+            const logicSelect = card.querySelector('[data-role="logic"]');
+
+            const getRule = () => {
+                let rule = this.state.editingRules.find(r => r.markerKey === key);
+                if (!rule) {
+                    rule = { markerKey: key, enabled: false, logic: 'and', conditions: [] };
+                    this.state.editingRules.push(rule);
+                }
+                if (!Array.isArray(rule.conditions)) rule.conditions = [];
+                return rule;
+            };
+
+            enabledCheckbox.addEventListener('change', () => {
+                const rule = getRule();
+                rule.enabled = enabledCheckbox.checked;
+                body.style.display = enabledCheckbox.checked ? '' : 'none';
+            });
+
+            const refreshConditions = () => {
+                const rule = getRule();
+                const logic = rule.logic === 'or' ? 'or' : 'and';
+                conditionsContainer.innerHTML = rule.conditions.map((cond, idx) => {
+                    return this.buildConditionRowHtml(cond, idx, rule.conditions.length, logic);
+                }).join('');
+                conditionsContainer.querySelectorAll('.condition-row').forEach(row => {
+                    this.bindConditionRowEvents(row, key);
+                });
+            };
+
+            addBtn.addEventListener('click', () => {
+                const rule = getRule();
+                if (rule.conditions.length >= 2) {
+                    showToast('每个规则最多 2 个条件', 'warning');
+                    return;
+                }
+                rule.conditions.push({ field: 'color', value: 'green' });
+                refreshConditions();
+            });
+
+            logicSelect.addEventListener('change', () => {
+                const rule = getRule();
+                rule.logic = logicSelect.value === 'or' ? 'or' : 'and';
+                refreshConditions();
+            });
+
+            conditionsContainer.querySelectorAll('.condition-row').forEach(row => {
+                this.bindConditionRowEvents(row, key);
+            });
+        },
+
+        bindConditionRowEvents(row, ruleKey) {
+            const fieldSelect = row.querySelector('[data-role="field"]');
+            const valueSelect = row.querySelector('[data-role="value"]');
+            const deleteBtn = row.querySelector('[data-role="delete-condition"]');
+            const idx = Number(row.dataset.index);
+
+            const getRule = () => {
+                return this.state.editingRules.find(r => r.markerKey === ruleKey);
+            };
+
+            fieldSelect.addEventListener('change', () => {
+                const rule = getRule();
+                if (!rule || !rule.conditions[idx]) return;
+                const newField = fieldSelect.value;
+                rule.conditions[idx].field = newField;
+                // 字段切换后，重置 value 为该字段第一个选项
+                const firstOption = (RULE_FIELD_OPTIONS[newField] || [])[0];
+                rule.conditions[idx].value = firstOption ? firstOption.value : '';
+                // 重新渲染该行的 value 下拉
+                const valueOptions = (RULE_FIELD_OPTIONS[newField] || []).map(o => {
+                    return `<option value="${escapeHtml(o.value)}" ${o.value === rule.conditions[idx].value ? 'selected' : ''}>${escapeHtml(o.label)}</option>`;
+                }).join('');
+                valueSelect.innerHTML = valueOptions;
+            });
+
+            valueSelect.addEventListener('change', () => {
+                const rule = getRule();
+                if (!rule || !rule.conditions[idx]) return;
+                rule.conditions[idx].value = valueSelect.value;
+            });
+
+            deleteBtn.addEventListener('click', () => {
+                const rule = getRule();
+                if (!rule) return;
+                rule.conditions.splice(idx, 1);
+                // 重新渲染整个规则卡片的条件区
+                const card = row.closest('.marker-rule-card');
+                if (card) {
+                    const conditionsContainer = card.querySelector('[data-role="conditions"]');
+                    const logic = rule.logic === 'or' ? 'or' : 'and';
+                    conditionsContainer.innerHTML = rule.conditions.map((cond, i) => {
+                        return this.buildConditionRowHtml(cond, i, rule.conditions.length, logic);
+                    }).join('');
+                    conditionsContainer.querySelectorAll('.condition-row').forEach(r => {
+                        this.bindConditionRowEvents(r, ruleKey);
+                    });
+                }
+            });
+        },
+
+        async handleAmapSubmit() {
+            const keyInput = document.getElementById('amapKeyInput');
+            const secInput = document.getElementById('amapSecurityInput');
+            const secClear = document.getElementById('amapSecurityClear');
+            const payload = {};
+
+            if (keyInput && keyInput.value.trim()) {
+                payload.key = keyInput.value.trim();
+            }
+            if (secClear && secClear.checked) {
+                payload.security_code = '';
+            } else if (secInput && secInput.value.trim()) {
+                payload.security_code = secInput.value.trim();
+            }
+
+            if (Object.keys(payload).length === 0) {
+                showToast('请输入要修改的内容', 'warning');
+                return;
+            }
+
+            try {
+                const result = await api.updateAmapSettings(payload);
+                this.state.settings = result.settings;
+                this.renderAmapSection();
+                const info = document.getElementById('settingsUpdatedInfo');
+                if (info) info.textContent = formatUpdatedInfo(result.settings);
+                showToast('API 配置已保存', 'success');
+            } catch (err) {
+                showToast('保存失败: ' + (err.message || '未知错误'), 'error');
+            }
+        },
+
+        handleMarkerColorsReset() {
+            this.state.editingColors = JSON.parse(JSON.stringify(DEFAULT_MARKER_COLORS));
+            this.renderMarkerColors();
+            // 同步规则卡片的预览
+            this.refreshRulePreviews();
+            showToast('已恢复为默认颜色（需点击保存才生效）', 'info');
+        },
+
+        refreshRulePreviews() {
+            const list = document.getElementById('markerRulesList');
+            if (!list) return;
+            list.querySelectorAll('.marker-rule-card').forEach(card => {
+                const key = card.dataset.markerKey;
+                const preview = card.querySelector('[data-role="preview"]');
+                const color = this.state.editingColors[key] || DEFAULT_MARKER_COLORS[key];
+                if (preview) preview.innerHTML = buildMarkerSvg(color.outer, color.inner);
+            });
+        },
+
+        async handleMarkerColorsSave() {
+            try {
+                const result = await api.updateMarkerColors(this.state.editingColors);
+                this.state.settings = result.settings;
+                this.state.editingColors = JSON.parse(JSON.stringify(result.settings.marker_colors));
+                this.renderMarkerColors();
+                this.refreshRulePreviews();
+                const info = document.getElementById('settingsUpdatedInfo');
+                if (info) info.textContent = formatUpdatedInfo(result.settings);
+                showToast('图标颜色已保存并生效', 'success');
+            } catch (err) {
+                showToast('保存失败: ' + (err.message || '未知错误'), 'error');
+            }
+        },
+
+        async handleMarkerRulesSave() {
+            // 提交前同步当前 DOM 中的规则状态到 state
+            this.syncRulesFromDom();
+            try {
+                const result = await api.updateMarkerRules(this.state.editingRules);
+                this.state.settings = result.settings;
+                this.state.editingRules = JSON.parse(JSON.stringify(result.settings.marker_rules));
+                this.renderMarkerRules();
+                const info = document.getElementById('settingsUpdatedInfo');
+                if (info) info.textContent = formatUpdatedInfo(result.settings);
+                showToast('匹配规则已保存', 'success');
+            } catch (err) {
+                showToast('保存失败: ' + (err.message || '未知错误'), 'error');
+            }
+        },
+
+        syncRulesFromDom() {
+            const list = document.getElementById('markerRulesList');
+            if (!list) return;
+            const rules = [];
+            list.querySelectorAll('.marker-rule-card').forEach(card => {
+                const key = card.dataset.markerKey;
+                const enabled = card.querySelector('[data-role="enabled"]').checked;
+                const logicSelect = card.querySelector('[data-role="logic"]');
+                const logic = logicSelect && logicSelect.value === 'or' ? 'or' : 'and';
+                const conditions = [];
+                card.querySelectorAll('.condition-row').forEach(row => {
+                    const field = row.querySelector('[data-role="field"]').value;
+                    const value = row.querySelector('[data-role="value"]').value;
+                    if (field && value) {
+                        conditions.push({ field, value });
+                    }
+                });
+                rules.push({ markerKey: key, enabled, logic, conditions });
+            });
+            this.state.editingRules = rules;
+        },
+
+        // 当颜色保存后，规则卡片预览需要更新（外部调用）
+        onColorsChanged() {
+            this.refreshRulePreviews();
+        },
+
+        renderMapDisplay() {
+            const cfg = this.state.editingMapDisplay || this.normalizeMapDisplay(null);
+            const visCheckbox = document.getElementById('mapDisplayZoomIndicatorVisible');
+            const alwaysCheckbox = document.getElementById('mapDisplayAlwaysShowLabels');
+            const thresholdInput = document.getElementById('mapDisplayLabelThreshold');
+            const cullingInput = document.getElementById('mapDisplayCullingThreshold');
+            if (visCheckbox) visCheckbox.checked = !!cfg.zoom_indicator_visible;
+            if (alwaysCheckbox) alwaysCheckbox.checked = !!cfg.always_show_labels;
+            if (thresholdInput) thresholdInput.value = cfg.label_hide_zoom_threshold;
+            if (cullingInput) cullingInput.value = cfg.viewport_culling_threshold;
+        },
+
+        collectMapDisplayFromForm() {
+            const visCheckbox = document.getElementById('mapDisplayZoomIndicatorVisible');
+            const alwaysCheckbox = document.getElementById('mapDisplayAlwaysShowLabels');
+            const thresholdInput = document.getElementById('mapDisplayLabelThreshold');
+            const cullingInput = document.getElementById('mapDisplayCullingThreshold');
+            return {
+                zoom_indicator_visible: visCheckbox ? !!visCheckbox.checked : true,
+                always_show_labels: alwaysCheckbox ? !!alwaysCheckbox.checked : false,
+                label_hide_zoom_threshold: clampInt(
+                    thresholdInput ? thresholdInput.value : DEFAULT_MAP_DISPLAY.label_hide_zoom_threshold,
+                    DEFAULT_MAP_DISPLAY.label_hide_zoom_threshold,
+                    MAP_DISPLAY_LIMITS.label_hide_zoom_threshold
+                ),
+                viewport_culling_threshold: clampInt(
+                    cullingInput ? cullingInput.value : DEFAULT_MAP_DISPLAY.viewport_culling_threshold,
+                    DEFAULT_MAP_DISPLAY.viewport_culling_threshold,
+                    MAP_DISPLAY_LIMITS.viewport_culling_threshold
+                )
+            };
+        },
+
+        handleMapDisplayReset() {
+            this.state.editingMapDisplay = this.normalizeMapDisplay(DEFAULT_MAP_DISPLAY);
+            this.renderMapDisplay();
+            showToast('已恢复为默认地图显示配置（需点击保存才生效）', 'info');
+        },
+
+        async handleMapDisplaySave() {
+            const payload = this.collectMapDisplayFromForm();
+            this.state.editingMapDisplay = payload;
+            try {
+                const result = await api.updateMapDisplay(payload);
+                this.state.settings = result.settings;
+                this.state.editingMapDisplay = this.normalizeMapDisplay(result.settings.map_display);
+                this.renderMapDisplay();
+                const info = document.getElementById('settingsUpdatedInfo');
+                if (info) info.textContent = formatUpdatedInfo(result.settings);
+                showToast('地图显示配置已保存，刷新地图页后生效', 'success');
+            } catch (err) {
+                showToast('保存失败: ' + (err.message || '未知错误'), 'error');
+            }
+        }
+    };
+
+    window.SettingsPanel = SettingsPanel;
+
+    document.addEventListener('DOMContentLoaded', () => {
+        SettingsPanel.init();
+    });
+})();

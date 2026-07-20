@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 240" width="200" height="240">
+  <!-- stick -->
+  <rect x="93" y="118" width="14" height="100" rx="7" fill="#3D6B78"/>
+  <!-- main circle (outer) -->
+  <circle cx="100" cy="80" r="49" fill="#F07830"/>
+  <!-- highlight (inner) -->
+  <circle cx="83" cy="62" r="14" fill="#F5A060" opacity="0.55"/>
+</svg>

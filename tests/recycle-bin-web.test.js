@@ -1,0 +1,32 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const root = path.join(__dirname, '..');
+const read = (...parts) => fs.readFileSync(path.join(root, ...parts), 'utf8');
+
+test('admin console exposes an administrator-only recycle bin page', () => {
+    const html = read('public', 'admin.html');
+    const script = read('public', 'js', 'admin.js');
+
+    assert.match(html, /data-tab="recycleBin" id="recycleBinTabBtn" hidden>回收站/);
+    assert.match(html, /id="recycleBinPanel"/);
+    assert.match(html, /id="recycleBinTableBody"/);
+    assert.match(script, /recycleBinTabBtn\.hidden = currentUser\.role !== 'admin'/);
+    assert.match(script, /tabId === 'recycleBin'[\s\S]*currentUser\.role !== 'admin'/);
+});
+
+test('admin recycle bin lists deletion metadata and supports restore or permanent deletion', () => {
+    const script = read('public', 'js', 'admin.js');
+    const api = read('public', 'js', 'api.js');
+
+    assert.match(script, /deleted_by_username/);
+    assert.match(script, /formatDateTime\(item\.deleted_at\)/);
+    assert.match(script, /recycle-restore-btn/);
+    assert.match(script, /recycle-delete-btn/);
+    assert.match(script, /永久删除后无法恢复/);
+    assert.match(api, /getRecycleBinItems\(\)/);
+    assert.match(api, /restoreRecycleBinItem\(id\)/);
+    assert.match(api, /permanentlyDeleteRecycleBinItem\(id\)/);
+});

@@ -1,0 +1,60 @@
+# Dependencies
+node_modules/
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+**/local.properties
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+*.mobileprovision
+
+# Runtime data
+db/*.db
+db/*.db.*
+public/uploads/
+logs/
+*.log
+
+# Build output and caches
+.tmp/
+.gradle/
+**/build/
+DerivedData/
+*.xcarchive
+*.ipa
+*.apk
+!public/downloads/android/*.apk
+/public/downloads/android/gis-app-android-0.0.1.apk
+/public/downloads/android/gis-app-android-0.0.2.apk
+/public/downloads/android/gis-app-android-0.0.3.apk
+/public/downloads/android/gis-app-android-0.0.4.apk
+
+# IDE and platform-specific user state
+.idea/
+.vscode/
+.project
+.classpath
+**/.settings/
+**/xcuserdata/
+**/*.xcuserstate
+.DS_Store
+Thumbs.db
+
+# Local sync and agent work files
+**/_gsdata_/
+.agents/
+.omx/
+.superpowers/
+.workbuddy/
+sync.ffs_db
+findings.md
+progress.md
+task_plan.md
+superbench.log
+tmp-vendors.js
+tmp-xhey.js
