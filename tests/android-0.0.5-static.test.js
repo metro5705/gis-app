@@ -109,6 +109,12 @@ test('Android release build enables code and resource shrinking', () => {
   assert.match(build, /signingConfig = signingConfigs\.getByName\("debug"\)/);
 });
 
+test('Android build does not embed Amap Web credentials', () => {
+  const build = read('gis-app-android', 'app', 'build.gradle.kts');
+  assert.match(build, /manifestPlaceholders\["AMAP_ANDROID_KEY"\]/);
+  assert.doesNotMatch(build, /buildConfigField\("String", "AMAP_WEB_/);
+});
+
 test('Android release keeps Gson API DTO names during R8 optimization', () => {
   const rules = read('gis-app-android', 'app', 'proguard-rules.pro');
   assert.match(rules, /-keep class com\.local\.hazardmanagement\.model\.\*\* \{ \*; \}/);

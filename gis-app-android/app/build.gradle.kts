@@ -29,9 +29,6 @@ android {
 
         manifestPlaceholders["AMAP_ANDROID_KEY"] = secret("AMAP_ANDROID_KEY")
         buildConfigField("String", "AMAP_ANDROID_KEY", "\"${secret("AMAP_ANDROID_KEY")}\"")
-        buildConfigField("String", "AMAP_WEB_KEY", "\"${secret("AMAP_WEB_KEY")}\"")
-        buildConfigField("String", "AMAP_WEB_SECURITY_CODE", "\"${secret("AMAP_WEB_SECURITY_CODE")}\"")
-        buildConfigField("String", "AMAP_WEB_SERVICE_KEY", "\"${secret("AMAP_WEB_SERVICE_KEY")}\"")
 
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a")
