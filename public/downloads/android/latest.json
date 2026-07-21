@@ -1,9 +1,9 @@
 {
-  "version_name": "0.0.5",
-  "version_code": 5,
-  "apk_file": "gis-app-android-0.0.5.apk",
-  "sha256": "2c6ec58b2f02281285a5fe0b3ef393507b160aa81cdac227c8dade036f6657d9",
-  "size_bytes": 39125707,
-  "release_notes": "新增管理员回收站，支持点位和媒体还原或永久删除；Android 增加地图当前位置显示及新增点位 WGS84 定位填充",
-  "published_at": "2026-07-17T04:55:09.040Z"
+  "version_name": "0.0.6",
+  "version_code": 6,
+  "apk_file": "gis-app-android-0.0.6.apk",
+  "sha256": "29a468701b8d74fbe4b38f7108a05e92533dd5ecba8c76c7d835172b591c9291",
+  "size_bytes": 39125623,
+  "release_notes": "高德地图配置改为由服务器管理；Android 动态获取 AMAP_ANDROID_KEY；Web 设置支持编辑三项 AMap 配置。",
+  "published_at": "2026-07-21T03:21:41.905Z"
 }

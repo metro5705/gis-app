@@ -13,7 +13,7 @@ const {
 const SYSTEM_ROUTE_PATH = require.resolve('../routes/system');
 const SYSTEM_SETTINGS_PATH = require.resolve('../lib/system-settings');
 const TEST_TIME = '2026-06-30T12:00:00.000Z';
-const SECURITY_SENTINEL = 'must-not-leak';
+const AMAP_SENTINEL = 'server-amap-value';
 
 test('importing the system router does not load system settings', () => {
     delete require.cache[SYSTEM_ROUTE_PATH];
@@ -31,8 +31,9 @@ function createInjectedRouter(overrides = {}) {
         now: () => new Date(TEST_TIME),
         getPublicSettings: async () => ({
             amap: {
-                key: SECURITY_SENTINEL,
-                security_code: SECURITY_SENTINEL
+                key: AMAP_SENTINEL,
+                security_code: AMAP_SENTINEL,
+                android_key: AMAP_SENTINEL
             },
             marker_colors: {
                 yellow: { outer: '#F0C830', inner: '#F5DC60' }
@@ -81,7 +82,7 @@ test('GET /api/health returns the public service health contract', async () => {
     });
 });
 
-test('GET /api/mobile/bootstrap returns mobile metadata without Amap secrets', async () => {
+test('GET /api/mobile/bootstrap returns server-managed Amap configuration', async () => {
     await withSystemServer(async baseUrl => {
         const response = await fetch(`${baseUrl}/api/mobile/bootstrap`);
         const body = await response.json();
@@ -121,14 +122,17 @@ test('GET /api/mobile/bootstrap returns mobile metadata without Amap secrets', a
             acceptance_labels: ACCEPTANCE_STATUS_LABELS
         });
         assert.deepEqual(body.settings, {
+            amap: {
+                key: AMAP_SENTINEL,
+                security_code: AMAP_SENTINEL,
+                android_key: AMAP_SENTINEL
+            },
             marker_colors: {
                 yellow: { outer: '#F0C830', inner: '#F5DC60' }
             },
             marker_rules: [],
             map_display: { always_show_labels: false }
         });
-        assert.equal(body.settings.amap, undefined);
-        assert.equal(JSON.stringify(body).includes(SECURITY_SENTINEL), false);
     });
 });
 

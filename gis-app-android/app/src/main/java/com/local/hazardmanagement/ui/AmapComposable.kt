@@ -22,12 +22,12 @@ import com.amap.api.maps.AMap
 import com.amap.api.maps.CameraUpdateFactory
 import com.amap.api.maps.CoordinateConverter
 import com.amap.api.maps.MapView
+import com.amap.api.maps.MapsInitializer
 import com.amap.api.maps.model.BitmapDescriptorFactory
 import com.amap.api.maps.model.CameraPosition
 import com.amap.api.maps.model.LatLng
 import com.amap.api.maps.model.Marker
 import com.amap.api.maps.model.MarkerOptions
-import com.local.hazardmanagement.BuildConfig
 import com.local.hazardmanagement.geo.Coordinate
 import com.local.hazardmanagement.geo.CoordinateTransform
 import com.local.hazardmanagement.map.MapDisplayPolicy
@@ -49,10 +49,11 @@ fun HazardMap(
     onPointSelected: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    if (BuildConfig.AMAP_ANDROID_KEY.isBlank()) {
+    val androidKey = bootstrap?.settings?.amap?.androidKey.orEmpty().trim()
+    if (androidKey.isBlank()) {
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Card(modifier = Modifier.padding(20.dp)) {
-                Text("缺少 Android Key，请在 local.properties 中设置 AMAP_ANDROID_KEY 后重新构建。", modifier = Modifier.padding(18.dp))
+                Text("服务器未配置 AMAP_ANDROID_KEY，请管理员在 Web 设置中填写。", modifier = Modifier.padding(18.dp))
             }
         }
         return
@@ -60,7 +61,10 @@ fun HazardMap(
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val mapView = remember { MapView(context).apply { onCreate(Bundle()) } }
+    val mapView = remember(androidKey) {
+        MapsInitializer.setApiKey(androidKey)
+        MapView(context).apply { onCreate(Bundle()) }
+    }
     val controller = remember(mapView) {
         HazardMapController(mapView.map, WebMarkerBitmapFactory(context), context)
     }

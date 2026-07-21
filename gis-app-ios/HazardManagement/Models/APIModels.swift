@@ -104,12 +104,24 @@ struct MapDisplay: Codable, Equatable, Sendable {
     }
 }
 
+struct AmapWebSettings: Codable, Equatable, Sendable {
+    let key: String
+    let securityCode: String
+
+    private enum CodingKeys: String, CodingKey {
+        case key
+        case securityCode = "security_code"
+    }
+}
+
 struct BootstrapSettings: Codable, Equatable, Sendable {
+    var amap: AmapWebSettings? = nil
     let markerColors: [String: MarkerColor]
     let markerRules: [MarkerRule]
     let mapDisplay: MapDisplay
 
     private enum CodingKeys: String, CodingKey {
+        case amap
         case markerColors = "marker_colors"
         case markerRules = "marker_rules"
         case mapDisplay = "map_display"

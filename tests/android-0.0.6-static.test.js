@@ -109,10 +109,11 @@ test('Android release build enables code and resource shrinking', () => {
   assert.match(build, /signingConfig = signingConfigs\.getByName\("debug"\)/);
 });
 
-test('Android build does not embed Amap Web credentials', () => {
+test('Android build does not embed Amap credentials', () => {
   const build = read('gis-app-android', 'app', 'build.gradle.kts');
-  assert.match(build, /manifestPlaceholders\["AMAP_ANDROID_KEY"\]/);
-  assert.doesNotMatch(build, /buildConfigField\("String", "AMAP_WEB_/);
+  const manifest = read('gis-app-android', 'app', 'src', 'main', 'AndroidManifest.xml');
+  assert.doesNotMatch(build, /AMAP_(?:WEB|ANDROID)_/);
+  assert.doesNotMatch(manifest, /com\.amap\.api\.v2\.apikey|AMAP_ANDROID_KEY/);
 });
 
 test('Android release keeps Gson API DTO names during R8 optimization', () => {
@@ -123,8 +124,8 @@ test('Android release keeps Gson API DTO names during R8 optimization', () => {
   assert.match(rules, /-keep class com\.local\.hazardmanagement\.network\.ErrorEnvelope \{ \*; \}/);
 });
 
-test('Android package version is 0.0.5', () => {
+test('Android package version is 0.0.6', () => {
   const build = read('gis-app-android', 'app', 'build.gradle.kts');
-  assert.match(build, /versionCode = 5/);
-  assert.match(build, /versionName = "0\.0\.5"/);
+  assert.match(build, /versionCode = 6/);
+  assert.match(build, /versionName = "0\.0\.6"/);
 });

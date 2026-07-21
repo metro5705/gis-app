@@ -28,11 +28,37 @@ router.get('/', requireRole('admin'), async (req, res) => {
     }
 });
 
-// 高德地图凭据仅允许通过服务进程环境变量配置。
-router.put('/amap', requireRole('admin'), (req, res) => {
-    res.status(409).json({
-        error: '请通过 AMAP_WEB_KEY 和 AMAP_WEB_SECURITY_CODE 环境变量配置高德地图凭据'
-    });
+// 更新高德地图配置，明文只写入服务器本地 .env/config.env。
+router.put('/amap', requireRole('admin'), async (req, res) => {
+    try {
+        const { key, security_code, android_key } = req.body || {};
+        const payload = {};
+        if (key !== undefined) payload.key = key;
+        if (security_code !== undefined) payload.security_code = security_code;
+        if (android_key !== undefined) payload.android_key = android_key;
+
+        if (Object.keys(payload).length === 0) {
+            return res.status(400).json({ error: '请至少提交一项要修改的内容' });
+        }
+
+        await settingsLib.updateAmapSettings(payload, req.user.username);
+        await addLog(LOG_TYPES.SETTINGS_UPDATE, req.user.id, req.user.username, {
+            ip: req.ip,
+            section: 'amap',
+            updated_key: payload.key !== undefined,
+            updated_security_code: payload.security_code !== undefined,
+            updated_android_key: payload.android_key !== undefined
+        });
+
+        const data = await settingsLib.getMaskedSettings();
+        res.json({ success: true, settings: data });
+    } catch (err) {
+        if (err.code === 'INVALID_AMAP_CONFIG') {
+            return res.status(400).json({ error: err.message });
+        }
+        console.error('Update amap settings error:', err);
+        res.status(500).json({ error: '服务器错误' });
+    }
 });
 
 // 更新点位图标颜色（同时重写 SVG 文件）

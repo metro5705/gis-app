@@ -282,15 +282,31 @@
                 <!-- Section 1: 高德地图 API 配置 -->
                 <section class="settings-section">
                     <h3>高德地图 API 配置</h3>
-                    <p class="settings-section-desc">凭据仅从服务进程的 <code>AMAP_WEB_KEY</code> 与 <code>AMAP_WEB_SECURITY_CODE</code> 环境变量读取，修改后请重启服务。</p>
-                    <div class="settings-form">
+                    <p class="settings-section-desc">配置保存到服务器本地 <code>.env/config.env</code>，不会写入数据库或 Git。输入框留空表示保留当前值。</p>
+                    <form id="amapSettingsForm" class="settings-form">
                         <div class="form-group">
-                            <p class="hint">AMAP_WEB_KEY：<span class="amap-current-value" id="amapKeyCurrent">-</span></p>
+                            <label for="amapKeyInput">AMAP_WEB_KEY</label>
+                            <div class="amap-key-row">
+                                <input type="password" id="amapKeyInput" placeholder="输入新的 Web Key" autocomplete="off">
+                            </div>
+                            <p class="hint">当前配置：<span class="amap-current-value" id="amapKeyCurrent">-</span></p>
                         </div>
                         <div class="form-group">
-                            <p class="hint">AMAP_WEB_SECURITY_CODE：<span class="amap-current-value" id="amapSecurityCurrent">-</span></p>
+                            <label for="amapSecurityInput">AMAP_WEB_SECURITY_CODE</label>
+                            <div class="amap-key-row">
+                                <input type="password" id="amapSecurityInput" placeholder="输入新的 SecurityJsCode" autocomplete="off">
+                            </div>
+                            <p class="hint">当前配置：<span class="amap-current-value" id="amapSecurityCurrent">-</span></p>
                         </div>
-                    </div>
+                        <div class="form-group">
+                            <label for="amapAndroidKeyInput">AMAP_ANDROID_KEY</label>
+                            <div class="amap-key-row">
+                                <input type="password" id="amapAndroidKeyInput" placeholder="输入新的 Android Key" autocomplete="off">
+                            </div>
+                            <p class="hint">当前配置：<span class="amap-current-value" id="amapAndroidKeyCurrent">-</span></p>
+                        </div>
+                        <button type="submit" class="submit-btn">保存 API 配置</button>
+                    </form>
                 </section>
 
                 <!-- Section 2: 点位图标颜色 -->

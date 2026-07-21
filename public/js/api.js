@@ -316,6 +316,13 @@ class ApiClient {
         return this.request('/settings/public');
     }
 
+    async updateAmapSettings(payload = {}) {
+        return this.request('/settings/amap', {
+            method: 'PUT',
+            body: JSON.stringify(payload)
+        });
+    }
+
     async updateMarkerColors(colors = {}) {
         return this.request('/settings/marker-colors', {
             method: 'PUT',

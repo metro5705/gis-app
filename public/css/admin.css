@@ -1186,7 +1186,8 @@
     gap: 10px;
 }
 
-.amap-key-row input[type="text"] {
+.amap-key-row input[type="text"],
+.amap-key-row input[type="password"] {
     flex: 1;
 }
 

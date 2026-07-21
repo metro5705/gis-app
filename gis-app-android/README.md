@@ -11,7 +11,7 @@
 - 高德地图 Android SDK
 - Gradle 8.9 / AGP 8.7.3 / Kotlin 2.0.21
 - `minSdk 26`，`applicationId = com.local.hazardmanagement`
-- 当前版本 `0.0.5`（`versionCode = 5`）
+- 当前版本 `0.0.6`（`versionCode = 6`）
 
 ## 密钥配置
 
@@ -19,13 +19,9 @@
 
 ```properties
 sdk.dir=C:/Users/Jeff/AppData/Local/Android/Sdk
-AMAP_WEB_KEY=...
-AMAP_WEB_SECURITY_CODE=...
-AMAP_WEB_SERVICE_KEY=...
-AMAP_ANDROID_KEY=
 ```
 
-用户已提供的 Web 端 Key、安全密钥和 Web 服务 Key 已写入本机 `local.properties`。`AMAP_ANDROID_KEY` 需使用高德 Android SDK Key；未填写时地图页会显示“缺少 Android Key”，不会误用 Web Key。
+`AMAP_ANDROID_KEY`、`AMAP_WEB_KEY` 与 `AMAP_WEB_SECURITY_CODE` 均由服务器 `.env/config.env` 管理并通过 `/api/mobile/bootstrap` 下发，不写入 Android 工程。服务器未配置 Android Key 时，地图页会显示缺少服务器配置的提示。
 
 ## 构建
 
@@ -39,7 +35,7 @@ $env:PATH="$env:JAVA_HOME\bin;$env:PATH"
 .\gradlew.bat assembleRelease --no-daemon
 ```
 
-压缩优化后的 APK 输出：`app\build\outputs\apk\release\app-release.apk`。交付文件为项目根目录的 `gis-app-android-0.0.5.apk`。为保证可覆盖安装旧版本，当前 release 构建沿用同一台构建机的既有签名证书。
+压缩优化后的 APK 输出：`app\build\outputs\apk\release\app-release.apk`。交付文件为项目根目录的 `gis-app-android-0.0.6.apk`。为保证可覆盖安装旧版本，当前 release 构建沿用同一台构建机的既有签名证书。
 
 ## 使用流程
 
@@ -71,7 +67,7 @@ HTTP 明文连接已为用户配置的服务器地址放开，以支持局域网
 3. 在 Web 项目根目录执行：
 
 ```powershell
-npm run publish:android -- .\gis-app-android\app\build\outputs\apk\release\app-release.apk 0.0.5 5 "本次更新说明"
+npm run publish:android -- .\gis-app-android\app\build\outputs\apk\release\app-release.apk 0.0.6 6 "本次更新说明"
 ```
 
 4. 部署并重启 Web 服务，确认 `/api/mobile/android-update` 返回新版本，且 `apk_url` 可以下载。客户端在设置中点“检查更新”即可安装。

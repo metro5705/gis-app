@@ -57,6 +57,7 @@ function createSystemRouter(options = {}) {
                     acceptance_labels: ACCEPTANCE_STATUS_LABELS
                 },
                 settings: {
+                    amap: publicSettings.amap,
                     marker_colors: publicSettings.marker_colors,
                     marker_rules: publicSettings.marker_rules,
                     map_display: publicSettings.map_display

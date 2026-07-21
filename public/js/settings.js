@@ -116,6 +116,14 @@
         },
 
         init() {
+            const amapForm = document.getElementById('amapSettingsForm');
+            if (amapForm) {
+                amapForm.addEventListener('submit', (event) => {
+                    event.preventDefault();
+                    this.handleAmapSubmit();
+                });
+            }
+
             const saveColorsBtn = document.getElementById('saveMarkerColorsBtn');
             if (saveColorsBtn) {
                 saveColorsBtn.addEventListener('click', () => this.handleMarkerColorsSave());
@@ -190,6 +198,16 @@
             if (secEl) {
                 secEl.textContent = amap.has_security_code ? (amap.security_code_masked || '****') : '未设置';
             }
+            const keyInput = document.getElementById('amapKeyInput');
+            const securityInput = document.getElementById('amapSecurityInput');
+            const androidKeyEl = document.getElementById('amapAndroidKeyCurrent');
+            if (androidKeyEl) {
+                androidKeyEl.textContent = amap.has_android_key ? (amap.android_key_masked || '****') : '未设置';
+            }
+            const androidKeyInput = document.getElementById('amapAndroidKeyInput');
+            if (keyInput) keyInput.value = '';
+            if (securityInput) securityInput.value = '';
+            if (androidKeyInput) androidKeyInput.value = '';
         },
 
         renderMarkerColors() {
@@ -461,6 +479,38 @@
                     });
                 }
             });
+        },
+
+        async handleAmapSubmit() {
+            const keyInput = document.getElementById('amapKeyInput');
+            const securityInput = document.getElementById('amapSecurityInput');
+            const androidKeyInput = document.getElementById('amapAndroidKeyInput');
+            const payload = {};
+
+            if (keyInput && keyInput.value.trim()) {
+                payload.key = keyInput.value.trim();
+            }
+            if (securityInput && securityInput.value.trim()) {
+                payload.security_code = securityInput.value.trim();
+            }
+            if (androidKeyInput && androidKeyInput.value.trim()) {
+                payload.android_key = androidKeyInput.value.trim();
+            }
+            if (Object.keys(payload).length === 0) {
+                showToast('请输入要修改的内容', 'warning');
+                return;
+            }
+
+            try {
+                const result = await api.updateAmapSettings(payload);
+                this.state.settings = result.settings;
+                this.renderAmapSection();
+                const info = document.getElementById('settingsUpdatedInfo');
+                if (info) info.textContent = formatUpdatedInfo(result.settings);
+                showToast('API 配置已保存到 .env/config.env', 'success');
+            } catch (err) {
+                showToast('保存失败: ' + (err.message || '未知错误'), 'error');
+            }
         },
 
         handleMarkerColorsReset() {

@@ -51,17 +51,17 @@ npm install
 ```
 
 ### 2. 启动服务
-启动前通过服务进程的环境变量配置高德地图 Web 凭据，不要把真实值写入源码：
+高德地图 Web 配置保存在服务器本地 `.env/config.env`，该目录已被 Git 忽略：
 
-```bash
-AMAP_WEB_KEY="<your-key>" AMAP_WEB_SECURITY_CODE="<your-security-code>" npm start
+```ini
+AMAP_WEB_KEY="<your-key>"
+AMAP_WEB_SECURITY_CODE="<your-security-code>"
+AMAP_ANDROID_KEY="<your-android-key>"
 ```
 
-PowerShell：
+管理员也可以在 Web 控制台的“设置 → 高德地图 API 配置”中填写，保存后立即写入该文件。文件配置优先于同名进程环境变量，真实值不要提交到源码仓库。
 
-```powershell
-$env:AMAP_WEB_KEY = "<your-key>"
-$env:AMAP_WEB_SECURITY_CODE = "<your-security-code>"
+```bash
 npm start
 ```
 
@@ -133,7 +133,7 @@ gis-app/
 Android 客户端以 `versionCode` 判断是否有新版本，只有服务器清单中的版本码大于已安装版本码时才会提示更新。发布时先在 `gis-app-android/app/build.gradle.kts` 中同时提高 `versionCode` 和 `versionName`，完成测试并生成 APK，然后在 Web 项目根目录执行：
 
 ```powershell
-npm run publish:android -- .\gis-app-android\app\build\outputs\apk\release\app-release.apk 0.0.5 5 "本次更新说明"
+npm run publish:android -- .\gis-app-android\app\build\outputs\apk\release\app-release.apk 0.0.6 6 "本次更新说明"
 ```
 
 该命令会把 APK 复制到 `public/downloads/android/`，计算 SHA-256 与文件大小，并原子更新 `latest.json`。随后重启或重新部署 Web 服务即可；请确认部署过程包含该目录，并优先使用 HTTPS。不要只修改 `versionName`，每次发布必须递增 `versionCode`。所有后续 APK 还必须使用与首个已安装版本相同的签名证书，否则 Android 会拒绝覆盖安装；正式部署应使用固定保管的 release 签名，而不是在不同机器上临时生成签名。

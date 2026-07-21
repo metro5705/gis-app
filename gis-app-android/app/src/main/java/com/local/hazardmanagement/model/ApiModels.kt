@@ -74,7 +74,13 @@ data class MapDisplay(
     @SerializedName("viewport_culling_threshold") val viewportCullingThreshold: Int = 150,
     @SerializedName("always_show_labels") val alwaysShowLabels: Boolean = false
 )
+data class AmapSettings(
+    val key: String = "",
+    @SerializedName("security_code") val securityCode: String = "",
+    @SerializedName("android_key") val androidKey: String = ""
+)
 data class BootstrapSettings(
+    val amap: AmapSettings = AmapSettings(),
     @SerializedName("marker_colors") val markerColors: Map<String, MarkerColor> = emptyMap(),
     @SerializedName("marker_rules") val markerRules: List<MarkerRule> = emptyList(),
     @SerializedName("map_display") val mapDisplay: MapDisplay = MapDisplay()

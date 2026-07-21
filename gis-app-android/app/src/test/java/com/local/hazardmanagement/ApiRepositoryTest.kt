@@ -23,6 +23,24 @@ class ApiRepositoryTest {
         }
     }
 
+    @Test fun bootstrapReadsAmapAndroidKeyFromServer() {
+        MockWebServer().use { server ->
+            server.enqueue(
+                MockResponse()
+                    .setBody(
+                        """{"service":"gis-point-app","version":"1.0.0","api_version":1,"server_time":"2026-07-17T00:00:00.000Z","settings":{"amap":{"key":"web-key","security_code":"security-code","android_key":"android-key-from-server"}}}"""
+                    )
+                    .setHeader("Content-Type", "application/json")
+            )
+            server.start()
+
+            val response = ApiRepository(server.url("/").toString()).bootstrap()
+
+            assertEquals("android-key-from-server", response.settings.amap.androidKey)
+            assertEquals("/api/mobile/bootstrap", server.takeRequest().path)
+        }
+    }
+
     @Test fun loginRequestUsesServerJsonFieldNames() {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setBody("""{"token":"token","user":{"id":"u1","username":"admin","role":"admin"}}""").setHeader("Content-Type", "application/json"))

@@ -49,5 +49,5 @@ test('audit log calls include the proxy-resolved request IP', () => {
 
     assert.equal((authSource.match(/ip:\s*req\.ip/g) || []).length, 1);
     assert.equal((pointSource.match(/ip:\s*req\.ip/g) || []).length, 8);
-    assert.equal((settingsSource.match(/ip:\s*req\.ip/g) || []).length, 3);
+    assert.equal((settingsSource.match(/ip:\s*req\.ip/g) || []).length, 4);
 });

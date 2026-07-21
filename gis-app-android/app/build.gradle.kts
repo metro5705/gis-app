@@ -1,19 +1,8 @@
-import java.util.Properties
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
-
-val localProperties = Properties().apply {
-    val file = rootProject.file("local.properties")
-    if (file.exists()) {
-        file.inputStream().use(::load)
-    }
-}
-
-fun secret(name: String): String = localProperties.getProperty(name, "")
 
 android {
     namespace = "com.local.hazardmanagement"
@@ -23,12 +12,9 @@ android {
         applicationId = "com.local.hazardmanagement"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.0.5"
+        versionCode = 6
+        versionName = "0.0.6"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
-        manifestPlaceholders["AMAP_ANDROID_KEY"] = secret("AMAP_ANDROID_KEY")
-        buildConfigField("String", "AMAP_ANDROID_KEY", "\"${secret("AMAP_ANDROID_KEY")}\"")
 
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a")

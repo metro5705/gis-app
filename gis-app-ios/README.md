@@ -2,6 +2,8 @@
 
 原生 SwiftUI + MapKit 客户端，支持 iOS 17 及以上版本。它使用本仓库根目录的 Node.js/Express 项目作为服务端，不包含 Web 管理后台功能。
 
+iOS 当前使用 MapKit，不直接使用高德 Web Key。服务器仍会通过 `/api/mobile/bootstrap` 下发 `AMAP_WEB_KEY` 与 `AMAP_WEB_SECURITY_CODE`；以后若客户端功能需要这两个值，必须使用该服务器配置，不得内置到 iOS 工程。
+
 ## 使用 Xcode 打开
 
 1. 在 macOS 安装 Xcode 15 或更高版本。

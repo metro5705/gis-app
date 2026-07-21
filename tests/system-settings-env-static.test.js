@@ -7,6 +7,10 @@ const source = fs.readFileSync(
     path.join(__dirname, '..', 'lib', 'system-settings.js'),
     'utf8'
 );
+const configSource = fs.readFileSync(
+    path.join(__dirname, '..', 'lib', 'amap-config.js'),
+    'utf8'
+);
 const routeSource = fs.readFileSync(
     path.join(__dirname, '..', 'routes', 'settings.js'),
     'utf8'
@@ -20,9 +24,10 @@ const settingsUiSource = fs.readFileSync(
     'utf8'
 );
 
-test('Amap Web credentials are read from environment variables', () => {
-    assert.match(source, /process\.env\.AMAP_WEB_KEY/);
-    assert.match(source, /process\.env\.AMAP_WEB_SECURITY_CODE/);
+test('Amap Web and Android credentials use .env/config.env with process environment fallback', () => {
+    assert.match(configSource, /path\.join\(CONFIG_DIRECTORY, 'config\.env'\)/);
+    assert.match(configSource, /process\.env/);
+    assert.match(source, /readAmapConfig\(\)/);
     assert.doesNotMatch(source, /\*\*\*REMOVED\*\*\*/);
     assert.doesNotMatch(
         source,
@@ -30,12 +35,16 @@ test('Amap Web credentials are read from environment variables', () => {
     );
 });
 
-test('Amap Web credentials are not persisted or editable in the admin console', () => {
-    assert.match(source, /\$set:\s*\{\s*amap:\s*\{\s*key:\s*'',\s*security_code:\s*''\s*\}\s*\}/);
+test('Amap credentials stay out of the database and are editable in the admin console', () => {
+    assert.match(source, /\$set:\s*\{\s*amap:\s*\{\s*key:\s*'',\s*security_code:\s*'',\s*android_key:\s*''\s*\}\s*\}/);
     assert.match(source, /settings\.compactDatafile\(\)/);
-    assert.doesNotMatch(source, /updateAmapSettings/);
-    assert.match(routeSource, /AMAP_WEB_KEY 和 AMAP_WEB_SECURITY_CODE 环境变量/);
-    assert.match(routeSource, /res\.status\(409\)/);
-    assert.doesNotMatch(adminSource, /id="amapSettingsForm"|id="amapKeyInput"|id="amapSecurityInput"/);
-    assert.doesNotMatch(settingsUiSource, /handleAmapSubmit|updateAmapSettings/);
+    assert.match(source, /updateAmapSettings/);
+    assert.match(routeSource, /settingsLib\.updateAmapSettings/);
+    assert.doesNotMatch(routeSource, /res\.status\(409\)/);
+    assert.match(adminSource, /id="amapSettingsForm"/);
+    assert.match(adminSource, /id="amapKeyInput"/);
+    assert.match(adminSource, /id="amapSecurityInput"/);
+    assert.match(adminSource, /id="amapAndroidKeyInput"/);
+    assert.match(settingsUiSource, /handleAmapSubmit/);
+    assert.match(settingsUiSource, /api\.updateAmapSettings/);
 });

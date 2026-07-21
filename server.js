@@ -4,6 +4,9 @@ const path = require('path');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 const compression = require('compression');
+const { loadAmapConfigIntoProcess } = require('./lib/amap-config');
+
+loadAmapConfigIntoProcess();
 
 const { authenticate } = require('./middleware/auth');
 const { getLoginAttemptKey } = require('./lib/login-rate-limit');
