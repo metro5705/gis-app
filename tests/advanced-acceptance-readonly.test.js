@@ -79,5 +79,8 @@ test('iOS permissions are mode-aware for acceptance read-only access', () => {
     assert.match(mapSource, /session\.canCreate\(in: points\.mode\)/);
     assert.doesNotMatch(listSource, /session\.canCreate\(in: points\.mode\)/);
     assert.match(detailSource, /session\.canEditOrDelete\(in: points\.mode\)/);
-    assert.match(detailSource, /session\.canCreate\(in: points\.mode\)/);
+    // Acceptance-stage media is gated by acceptance-mode permissions even while
+    // browsing in construction mode, so normal users cannot write acceptance evidence.
+    assert.match(detailSource, /let permissionMode: ViewMode = stage == \.acceptance \? \.acceptance : points\.mode/);
+    assert.match(detailSource, /session\.canCreate\(in: permissionMode\)/);
 });

@@ -11,7 +11,7 @@
 - 高德地图 Android SDK
 - Gradle 8.9 / AGP 8.7.3 / Kotlin 2.0.21
 - `minSdk 26`，`applicationId = com.local.hazardmanagement`
-- 当前版本 `0.0.6`（`versionCode = 6`）
+- 当前版本 `0.0.7`（`versionCode = 7`）
 
 ## 密钥配置
 
@@ -35,7 +35,7 @@ $env:PATH="$env:JAVA_HOME\bin;$env:PATH"
 .\gradlew.bat assembleRelease --no-daemon
 ```
 
-压缩优化后的 APK 输出：`app\build\outputs\apk\release\app-release.apk`。交付文件为项目根目录的 `gis-app-android-0.0.6.apk`。为保证可覆盖安装旧版本，当前 release 构建沿用同一台构建机的既有签名证书。
+压缩优化后的 APK 输出：`app\build\outputs\apk\release\app-release.apk`。交付文件为项目根目录的 `gis-app-android-0.0.7.apk`。为保证可覆盖安装旧版本，当前 release 构建沿用同一台构建机的既有签名证书。
 
 ## 使用流程
 
@@ -67,7 +67,7 @@ HTTP 明文连接已为用户配置的服务器地址放开，以支持局域网
 3. 在 Web 项目根目录执行：
 
 ```powershell
-npm run publish:android -- .\gis-app-android\app\build\outputs\apk\release\app-release.apk 0.0.6 6 "本次更新说明"
+npm run publish:android -- .\gis-app-android\app\build\outputs\apk\release\app-release.apk 0.0.7 7 "本次更新说明"
 ```
 
 4. 部署并重启 Web 服务，确认 `/api/mobile/android-update` 返回新版本，且 `apk_url` 可以下载。客户端在设置中点“检查更新”即可安装。

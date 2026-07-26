@@ -2,6 +2,7 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const { users } = require('../db/database');
 const { requireRole } = require('../middleware/auth');
+const { validatePassword } = require('../lib/password-policy');
 const {
     normalizeUserRegionConfig,
     normalizeUserRegions,
@@ -46,6 +47,11 @@ router.post('/', requireRole('admin'), async (req, res) => {
 
         if (!['normal', 'advanced', 'admin'].includes(role)) {
             return res.status(400).json({ error: '无效的角色' });
+        }
+
+        const passwordCheck = validatePassword(password);
+        if (!passwordCheck.valid) {
+            return res.status(400).json({ error: passwordCheck.error });
         }
 
         const existing = await users.findOne({ username });
@@ -103,6 +109,10 @@ router.put('/:id', requireRole('admin'), async (req, res) => {
         }
 
         if (password) {
+            const passwordCheck = validatePassword(password);
+            if (!passwordCheck.valid) {
+                return res.status(400).json({ error: passwordCheck.error });
+            }
             updates.password = bcrypt.hashSync(password, 10);
             updates.must_change_password = true;
         }

@@ -167,10 +167,10 @@ private fun PrivacyPolicyContent() {
         Text("本应用用于隐患点位的地图查看、施工处理和验收管理。使用前请阅读以下内容：")
         Text("1. 服务器与账号：您填写的服务器地址保存在本机；登录信息会发送到您指定的 Web 服务器，登录令牌与随机设备标识保存在本机，用于身份验证和登录安全。")
         Text("2. 定位与地图：仅在地图定位、选择当前位置或导航时使用位置信息。地图展示由高德地图 SDK 提供，高德可能按其规则处理网络、设备和定位信息。")
-        Text("3. 相机、相册与文件：仅在您拍摄、选择或上传施工及验收媒体时访问相机、照片、视频和所选文件，内容会上传到您配置的 Web 服务器。")
+        Text("3. 相册与文件：仅在您选择或上传施工及验收媒体时，通过系统选择器读取您所选的照片、视频或文件，内容会上传到您配置的 Web 服务器；本应用不使用相机拍摄。")
         Text("4. 应用更新：仅在您点击检查或下载更新时访问 Web 服务器的 Android 更新信息并下载 APK；下载完成后会校验文件大小和 SHA-256，再调起系统安装界面。")
         Text("5. 数据共享与保存：业务数据由您指定的 Web 服务器保存；除提供地图能力、完成业务请求或法律要求外，本应用不会主动向无关第三方提供业务数据。")
-        Text("6. 您的选择：您可在系统设置中撤回定位、相机或媒体权限；业务数据的查询、更正与删除请联系所连接 Web 系统的管理员。")
+        Text("6. 您的选择：您可在系统设置中撤回定位权限；业务数据的查询、更正与删除请联系所连接 Web 系统的管理员。")
     }
 }
 
@@ -469,7 +469,7 @@ private fun PointRow(point: PointDTO, state: AppUiState, viewModel: AppViewModel
     val style = MarkerStyleResolver.resolve(MarkerStyleResolver.markerKey(point, state.mode, state.bootstrap?.settings?.markerRules ?: emptyList()), state.bootstrap?.settings?.markerColors ?: emptyMap())
     ElevatedCard(Modifier.fillMaxWidth().padding(vertical = 5.dp).clickable { viewModel.selectPoint(point.id) }) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.size(12.dp).background(Color(android.graphics.Color.parseColor(style.outerHex)), CircleShape))
+            Box(Modifier.size(12.dp).background(markerColor(style.outerHex), CircleShape))
             Column(Modifier.weight(1f)) {
                 Text(point.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(listOf(point.statusLabel(state.mode, state.statuses), if (state.mode == ViewMode.Construction) state.statuses.urgencyLabels[point.urgency] ?: point.urgency else "").filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -511,6 +511,18 @@ private fun FilterDialog(state: AppUiState, viewModel: AppViewModel, onClose: ()
 private fun Set<String>.toggle(value: String): Set<String> = if (contains(value)) this - value else this + value
 private fun statusLabel(key: String, state: AppUiState) = if (state.mode == ViewMode.Construction) state.statuses.constructionLabels[key] ?: key else state.statuses.acceptanceLabels[key] ?: key
 private fun roleLabel(role: UserRole?) = when (role) { UserRole.Normal -> "普通用户"; UserRole.Advanced -> "高级用户"; UserRole.Admin -> "管理员"; null -> "" }
+
+// 与地图端 WebMarkerBitmapFactory.parseColor 一致：容错解析颜色，并把 3 位 hex 归一化为 6 位，避免 #0f0 之类导致崩溃。
+private fun markerColor(hex: String): Color {
+    val normalized = if (Regex("^#[0-9a-fA-F]{3}$").matches(hex)) {
+        "#" + hex.substring(1).map { c -> "$c$c" }.joinToString("")
+    } else {
+        hex
+    }
+    val argb = runCatching { android.graphics.Color.parseColor(normalized) }
+        .getOrElse { android.graphics.Color.parseColor("#F07830") }
+    return Color(argb)
+}
 
 
 @Composable
@@ -648,10 +660,30 @@ private fun MediaSection(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
         val limits = state.bootstrap?.limits ?: BootstrapLimits()
-        uris.mapNotNull { context.mediaPayload(it) }.forEach { payload ->
-            val error = MediaValidator.validate(payload, stage, media.size, limits)
-            if (error == null) scope.launch { viewModel.uploadMedia(point.id, stage, payload); viewModel.loadPoint(point.id); viewModel.refreshPoints() }
+        scope.launch {
+            var uploaded = 0
+            var failure: String? = null
+            uris.forEach { uri ->
+                val payload = context.mediaPayload(uri) ?: return@forEach
+                val error = MediaValidator.validate(payload, stage, media.size + uploaded, limits)
+                if (error != null) {
+                    failure = error
+                    return@forEach
+                }
+                val result = viewModel.uploadMedia(point.id, stage, payload)
+                if (result.isSuccess) {
+                    uploaded++
+                } else {
+                    failure = result.exceptionOrNull()?.localizedMessage ?: "媒体上传失败"
+                }
+            }
+            if (uploaded > 0) {
+                viewModel.loadPoint(point.id)
+                viewModel.refreshPoints()
+            }
+            failure?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
         }
     }
     ElevatedCard {
@@ -878,6 +910,7 @@ private fun PointFormDialog(state: AppUiState, viewModel: AppViewModel, existing
     var workloadText by remember(existing) { mutableStateOf<Map<String, String>>(existing?.acceptanceWorkload?.mapValues { it.value.toString() } ?: emptyMap()) }
     var pendingBefore by remember { mutableStateOf<List<MediaPayload>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
+    var isSaving by remember { mutableStateOf(false) }
     var convertsGCJToWGS84 by remember(existing) { mutableStateOf(false) }
     var originalGCJCoordinate by remember(existing) { mutableStateOf<Pair<String, String>?>(null) }
     val requestFormLocation = rememberWgs84LocationRequester(
@@ -918,8 +951,8 @@ private fun PointFormDialog(state: AppUiState, viewModel: AppViewModel, existing
 
     val watermarkLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
-        val payload = context.mediaPayload(uri) ?: return@rememberLauncherForActivityResult
         scope.launch {
+            val payload = context.mediaPayload(uri) ?: return@launch
             viewModel.parseWatermark(payload).onSuccess { result ->
                 if (result.success) {
                     name = result.name
@@ -933,7 +966,10 @@ private fun PointFormDialog(state: AppUiState, viewModel: AppViewModel, existing
         }
     }
     val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
-        pendingBefore = pendingBefore + uris.mapNotNull { context.mediaPayload(it) }
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        scope.launch {
+            pendingBefore = pendingBefore + uris.mapNotNull { context.mediaPayload(it) }
+        }
     }
     Dialog(onDismissRequest = onClose) {
         Surface(Modifier.fillMaxWidth().heightIn(max = 760.dp), shape = RoundedCornerShape(20.dp)) {
@@ -995,15 +1031,24 @@ private fun PointFormDialog(state: AppUiState, viewModel: AppViewModel, existing
                     val workload = workloadText.mapNotNull { (k, v) -> v.trim().takeIf { it.isNotEmpty() }?.toDoubleOrNull()?.let { k to it } }.toMap()
                     val draft = PointDraft(name = name, color = color, urgency = urgency, lng = lngText.toDoubleOrNull(), lat = latText.toDoubleOrNull(), reporter = reporter, remark = remark, acceptanceStatus = acceptanceStatus, visibleInAcceptance = if (existing == null) null else visibleAcceptance, visibleInConstruction = if (existing == null) null else visibleConstruction, region = region, acceptanceWorkload = workload)
                     if (!draft.isValid()) { error = if (state.mode == ViewMode.Acceptance && workload.size != workloadText.filterValues { it.isNotBlank() }.size) "工作量须为 0–9999.999，最多三位小数" else "请填写名称和有效经纬度"; return@Button }
+                    isSaving = true
+                    error = null
                     scope.launch {
                         val input = draft.toInput(state.user?.defaultRegion.orEmpty())
                         val result = if (existing == null) viewModel.createPoint(input) else viewModel.updatePoint(existing.id, input)
                         result.onSuccess { saved ->
-                            pendingBefore.forEach { payload -> viewModel.uploadMedia(saved.id, MediaStage.Before, payload) }
-                            viewModel.refreshPoints(); onClose()
-                        }.onFailure { error = it.localizedMessage }
+                            val failedUploads = pendingBefore.count { payload -> viewModel.uploadMedia(saved.id, MediaStage.Before, payload).isFailure }
+                            viewModel.refreshPoints()
+                            if (failedUploads > 0) {
+                                Toast.makeText(context, "点位已保存，但有 $failedUploads 张照片上传失败，请在点位详情中重新上传", Toast.LENGTH_LONG).show()
+                            }
+                            onClose()
+                        }.onFailure {
+                            isSaving = false
+                            error = it.localizedMessage
+                        }
                     }
-                }, modifier = Modifier.fillMaxWidth()) { Text("保存") }
+                }, enabled = !isSaving, modifier = Modifier.fillMaxWidth()) { Text(if (isSaving) "保存中…" else "保存") }
             }
         }
     }

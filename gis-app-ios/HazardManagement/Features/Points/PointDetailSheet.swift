@@ -31,6 +31,19 @@ enum AMapNavigation {
         return components.url
     }
 
+    static func appleMapsURL(for point: PointDTO) -> URL? {
+        guard point.lng.isFinite, point.lat.isFinite else { return nil }
+        let converted = wgs84ToGCJ02(lng: point.lng, lat: point.lat)
+        var components = URLComponents()
+        components.scheme = "http"
+        components.host = "maps.apple.com"
+        components.queryItems = [
+            URLQueryItem(name: "daddr", value: String(format: "%.6f,%.6f", converted.lat, converted.lng)),
+            URLQueryItem(name: "dirflg", value: "d")
+        ]
+        return components.url
+    }
+
     static func wgs84ToGCJ02(lng: Double, lat: Double) -> GCJCoordinate {
         guard !outOfChina(lng: lng, lat: lat) else {
             return GCJCoordinate(lng: lng, lat: lat)
@@ -261,11 +274,19 @@ struct PointDetailSheet: View {
                 .padding()
                 .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
 
-                if let url = AMapNavigation.url(for: point) {
+                if let url = AMapNavigation.url(for: point), UIApplication.shared.canOpenURL(url) {
                     Button {
                         UIApplication.shared.open(url)
                     } label: {
                         Label("高德地图导航", systemImage: "location.north.line")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                } else if let appleURL = AMapNavigation.appleMapsURL(for: point) {
+                    Button {
+                        UIApplication.shared.open(appleURL)
+                    } label: {
+                        Label("苹果地图导航", systemImage: "location.north.line")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
@@ -293,6 +314,7 @@ struct PointDetailSheet: View {
 
     @ViewBuilder
     private func mediaSection(_ title: String, media: [PointMedia], stage: MediaStage) -> some View {
+        let permissionMode: ViewMode = stage == .acceptance ? .acceptance : points.mode
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(title)
@@ -303,7 +325,7 @@ struct PointDetailSheet: View {
                     .foregroundStyle(.secondary)
             }
 
-            if session.canCreate(in: points.mode) {
+            if session.canCreate(in: permissionMode) {
                 let limit = (points.bootstrap?.limits ?? .fallback).limit(for: stage)
                 if media.count < limit {
                     MediaPicker(
@@ -333,7 +355,7 @@ struct PointDetailSheet: View {
                             MediaCard(
                                 media: item,
                                 baseURL: baseURL,
-                                canDelete: session.canEditOrDelete(in: points.mode),
+                                canDelete: session.canEditOrDelete(in: permissionMode),
                                 onPreview: { previewSession = previewSession(items: media, selected: item) },
                                 onDelete: { mediaToDelete = item }
                             )
@@ -424,6 +446,7 @@ struct PointDetailSheet: View {
     ) async {
         let limits = points.bootstrap?.limits ?? .fallback
         var accepted: [MediaPayload] = []
+        var rejections: [String] = []
         for payload in payloads {
             if let error = MediaValidator.validate(
                 payload,
@@ -431,10 +454,13 @@ struct PointDetailSheet: View {
                 existingCount: existingCount + accepted.count,
                 limits: limits
             ) {
-                operationError = error.localizedDescription
+                rejections.append("\(payload.filename)：\(error.localizedDescription)")
             } else {
                 accepted.append(payload)
             }
+        }
+        if !rejections.isEmpty {
+            operationError = rejections.joined(separator: "\n")
         }
         guard !accepted.isEmpty else { return }
         await uploadQueue.upload(accepted, pointID: pointID, stage: stage)

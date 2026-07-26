@@ -25,6 +25,7 @@ final class PointsStore: ObservableObject {
     private let api: any APIProviding
     private let onAuthorizationFailure: AuthorizationFailureHandler
     private let bootstrapLoader: () async throws -> BootstrapResponse
+    private var refreshGeneration = 0
 
     init(
         api: any APIProviding,
@@ -73,8 +74,14 @@ final class PointsStore: ObservableObject {
     }
 
     func refresh() async {
+        refreshGeneration += 1
+        let generation = refreshGeneration
         isLoading = true
-        defer { isLoading = false }
+        defer {
+            if generation == refreshGeneration {
+                isLoading = false
+            }
+        }
         do {
             await refreshBootstrapIfAvailable()
             let loaded = try await api.points(
@@ -82,15 +89,18 @@ final class PointsStore: ObservableObject {
                 colors: selectedColors,
                 urgencies: selectedUrgencies
             )
+            guard generation == refreshGeneration else { return }
             points = loaded
             errorMessage = nil
             if let selectedPointID, !loaded.contains(where: { $0.id == selectedPointID }) {
                 self.selectedPointID = nil
             }
         } catch APIError.unauthorized {
+            guard generation == refreshGeneration else { return }
             errorMessage = APIError.unauthorized.localizedDescription
             await onAuthorizationFailure()
         } catch {
+            guard generation == refreshGeneration else { return }
             errorMessage = error.localizedDescription
         }
     }

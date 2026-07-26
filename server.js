@@ -5,6 +5,7 @@ const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 const compression = require('compression');
 const { loadAmapConfigIntoProcess } = require('./lib/amap-config');
+const { MAX_VIDEO_SIZE_MB } = require('./lib/mobile-config');
 
 loadAmapConfigIntoProcess();
 
@@ -20,7 +21,8 @@ const recycleBinRoutes = require('./routes/recycle-bin');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-const MAX_MEDIA_SIZE_MB = 100;
+// Matches multer's fileSize cap (the video upload limit), so the size-limit message is accurate.
+const MAX_MEDIA_SIZE_MB = MAX_VIDEO_SIZE_MB;
 
 // Only the local Nginx reverse proxy may supply the client IP headers.
 app.set('trust proxy', 'loopback');
@@ -44,11 +46,13 @@ app.use(helmet({
 }));
 
 // CORS Configuration (H2 fix)
+const corsOrigin = process.env.CORS_ORIGIN || '*'; // Set to specific domain in production
 const corsOptions = {
-    origin: process.env.CORS_ORIGIN || '*', // Set to specific domain in production
+    origin: corsOrigin,
     methods: ['GET', 'POST', 'PUT', 'DELETE'],
     allowedHeaders: ['Content-Type', 'Authorization', 'X-Client-Device-Id'],
-    credentials: true,
+    // credentials cannot be combined with a wildcard origin; only enable it for an explicit allowlist.
+    credentials: corsOrigin !== '*',
     maxAge: 86400 // 24 hours
 };
 app.use(cors(corsOptions));
@@ -107,7 +111,11 @@ app.use((err, req, res, next) => {
     // Handle multer errors
     if (err.code === 'LIMIT_FILE_SIZE') {
         return res.status(400).json({ error: `文件大小超过限制（最大${MAX_MEDIA_SIZE_MB}MB）` });
-        return res.status(400).json({ error: `文件大小超过限制（最大${MAX_MEDIA_SIZE_MB}MB）` });
+    }
+
+    // Do not leak internal error details to clients in production.
+    if (process.env.NODE_ENV === 'production') {
+        return res.status(500).json({ error: '服务器错误' });
     }
 
     res.status(500).json({ error: err.message || '服务器错误' });

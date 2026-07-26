@@ -150,10 +150,11 @@ final class MapLocationProvider: NSObject, ObservableObject, CLLocationManagerDe
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        guard isLocating else { return }
         switch manager.authorizationStatus {
-        case .authorizedAlways, .authorizedWhenInUse where isLocating:
+        case .authorizedAlways, .authorizedWhenInUse:
             requestLocation()
-        case .denied, .restricted where isLocating:
+        case .denied, .restricted:
             isLocating = false
             errorMessage = "请在系统设置中允许定位权限"
         default:

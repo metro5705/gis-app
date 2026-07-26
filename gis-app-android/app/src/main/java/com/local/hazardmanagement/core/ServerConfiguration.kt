@@ -5,7 +5,11 @@ import java.net.URI
 enum class ServerScheme(val raw: String) { Http("http"), Https("https") }
 
 data class ServerConfiguration(val scheme: ServerScheme, val host: String, val port: Int) {
-    val baseUrl: String get() = "${scheme.raw}://$host:$port/"
+    val baseUrl: String get() {
+        // IPv6 字面量需用方括号包裹，否则 Retrofit/HttpUrl 解析会抛异常。
+        val hostPart = if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
+        return "${scheme.raw}://$hostPart:$port/"
+    }
 
     companion object {
         val Default = ServerConfiguration(ServerScheme.Https, "dt.636096.xyz", 443)
@@ -35,8 +39,16 @@ fun normalizedServerHost(input: String): String {
 
 private fun isIp(host: String): Boolean {
     val ipv4 = Regex("""^(25[0-5]|2[0-4]\d|[01]?\d?\d)(\.(25[0-5]|2[0-4]\d|[01]?\d?\d)){3}$""")
-    val ipv6 = host.contains(":") && host.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' || it == ':' }
-    return ipv4.matches(host) || ipv6
+    return ipv4.matches(host) || isIpv6(host)
+}
+
+private fun isIpv6(host: String): Boolean {
+    if (!host.contains(':')) return false
+    if (host.contains(":::")) return false          // 拒绝 ":::" / "::::" 这类
+    if (host.split("::").size > 2) return false      // 至多一处 "::" 压缩
+    return host.split(":").all { group ->
+        group.isEmpty() || (group.length <= 4 && group.all { it.isDigit() || it.lowercaseChar() in 'a'..'f' })
+    }
 }
 
 private fun isDnsHost(host: String): Boolean {

@@ -2165,9 +2165,9 @@ async function loadLogs(page = 1) {
             const tr = document.createElement('tr');
             tr.innerHTML = `
                 <td>${new Date(log.created_at).toLocaleString('zh-CN')}</td>
-                <td><span class="log-type ${log.type}">${logTypeLabels[log.type] || log.type}</span></td>
-                <td>${log.username}</td>
-                <td>${formatLogDetails(log.details)}</td>
+                <td><span class="log-type ${log.type}">${escapeHtml(logTypeLabels[log.type] || log.type)}</span></td>
+                <td>${escapeHtml(log.username)}</td>
+                <td>${escapeHtml(formatLogDetails(log.details))}</td>
             `;
             tbody.appendChild(tr);
         });

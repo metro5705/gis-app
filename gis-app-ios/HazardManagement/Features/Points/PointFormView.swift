@@ -226,13 +226,6 @@ struct PointFormView: View {
                     }
                 }
 
-                if existingPoint != nil {
-                    Section("可见范围") {
-                        Toggle("施工模式可见", isOn: optionalBoolBinding(\.visibleInConstruction, fallback: true))
-                        Toggle("验收模式可见", isOn: optionalBoolBinding(\.visibleInAcceptance, fallback: false))
-                    }
-                }
-
                 if mode == .acceptance {
                     Section("验收工作量") {
                         ForEach(AcceptanceWorkloadField.all) { field in

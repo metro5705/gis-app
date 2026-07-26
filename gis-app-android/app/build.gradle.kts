@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -12,8 +14,8 @@ android {
         applicationId = "com.local.hazardmanagement"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.0.6"
+        versionCode = 7
+        versionName = "0.0.7"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {
@@ -35,11 +37,46 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    // Release 签名：环境变量优先，可在 CI 或发布机上覆盖 local.properties；密钥不入库。
+    val releaseSigningProps = Properties().apply {
+        val file = rootProject.file("local.properties")
+        if (file.exists()) file.inputStream().use { load(it) }
+    }
+    fun releaseSigningValue(key: String): String? =
+        (System.getenv(key) ?: releaseSigningProps.getProperty(key))?.takeIf { it.isNotBlank() }
+
+    val releaseStoreFile = releaseSigningValue("RELEASE_STORE_FILE")?.let { rootProject.file(it) }
+    val releaseStorePassword = releaseSigningValue("RELEASE_STORE_PASSWORD")
+    val releaseKeyAlias = releaseSigningValue("RELEASE_KEY_ALIAS")
+    val releaseKeyPassword = releaseSigningValue("RELEASE_KEY_PASSWORD")
+    val hasReleaseSigning = releaseStoreFile != null && releaseStoreFile.exists() &&
+        releaseStorePassword != null && releaseKeyAlias != null && releaseKeyPassword != null
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = releaseStoreFile
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                println("============================================================")
+                println("[警告] 未配置 release 签名（缺少 RELEASE_STORE_FILE/RELEASE_STORE_PASSWORD/")
+                println("       RELEASE_KEY_ALIAS/RELEASE_KEY_PASSWORD 或 keystore 文件不存在），")
+                println("       本次 release 构建回退到 debug 签名，切勿用于正式发布。")
+                println("============================================================")
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -67,7 +104,7 @@ dependencies {
     implementation("com.squareup.retrofit2:converter-gson:2.11.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.squareup.okhttp3:logging-interceptor:4.12.0")
-    implementation("com.amap.api:3dmap:latest.integration")
+    implementation("com.amap.api:3dmap:10.0.600")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")

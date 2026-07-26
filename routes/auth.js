@@ -34,7 +34,7 @@ router.post('/login', async (req, res) => {
         });
         const regionConfig = normalizeUserRegionConfig(user);
 
-        const token = jwt.sign({ userId: user._id }, JWT_SECRET, { expiresIn: '7d' });
+        const token = jwt.sign({ userId: user._id, tokenVersion: user.tokenVersion || 0 }, JWT_SECRET, { expiresIn: '7d' });
 
         // Record login log
         await addLog(LOG_TYPES.LOGIN, user._id, user.username, { ip: req.ip });
@@ -95,6 +95,23 @@ router.put('/password', async (req, res) => {
             }
         });
 
+        res.json({ success: true });
+    } catch (err) {
+        res.status(500).json({ error: '服务器错误' });
+    }
+});
+
+// Server-side logout: bump the user's token version so every token issued
+// before now (all existing sessions/devices) is immediately rejected.
+router.post('/logout', async (req, res) => {
+    if (!req.user) {
+        return res.status(401).json({ error: '未登录' });
+    }
+
+    try {
+        const user = await users.findOne({ _id: req.user.id });
+        const nextTokenVersion = ((user && user.tokenVersion) || 0) + 1;
+        await users.update({ _id: req.user.id }, { $set: { tokenVersion: nextTokenVersion } });
         res.json({ success: true });
     } catch (err) {
         res.status(500).json({ error: '服务器错误' });

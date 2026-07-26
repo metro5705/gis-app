@@ -100,8 +100,11 @@ final class RootFlowModel: ObservableObject {
     }
 
     func saveAndConnect(_ configuration: ServerConfiguration) async throws {
+        let configurationDidChange = configuration != configurationStore.configuration
         try configurationStore.save(configuration)
-        await session.serverDidChange()
+        if configurationDidChange {
+            await session.serverDidChange()
+        }
 
         do {
             try await establishConnection()

@@ -2,6 +2,8 @@ package com.local.hazardmanagement.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -94,6 +96,9 @@ class AndroidUpdateManager(context: Context) {
     }
 
     fun launchInstaller(apk: File): InstallLaunchResult {
+        // 安装前校验下载 APK 的签名证书与当前已安装应用一致，防止 MITM 篡改后换包安装。
+        verifySignatureMatchesInstalledApp(apk)
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             !appContext.packageManager.canRequestPackageInstalls()
         ) {
@@ -115,6 +120,45 @@ class AndroidUpdateManager(context: Context) {
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         appContext.startActivity(installIntent)
         return InstallLaunchResult.InstallerStarted
+    }
+
+    private fun verifySignatureMatchesInstalledApp(apk: File) {
+        val pm = appContext.packageManager
+        val installed = runCatching { signatureBytes(installedSignatures(pm)) }.getOrDefault(emptySet())
+        val downloaded = runCatching { signatureBytes(archiveSignatures(pm, apk.absolutePath)) }.getOrDefault(emptySet())
+        // 读取失败或为空一律按失败处理（保守）；签名集合不一致则中止安装。
+        if (installed.isEmpty() || downloaded.isEmpty()) {
+            throw IOException("无法校验更新包签名，已中止安装")
+        }
+        if (installed != downloaded) {
+            throw SecurityException("更新包签名与当前应用不一致，已中止安装")
+        }
+    }
+
+    @Suppress("DEPRECATION", "PackageManagerGetSignatures")
+    private fun installedSignatures(pm: PackageManager): Array<Signature>? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pm.getPackageInfo(appContext.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+                .signingInfo?.apkContentsSigners
+        } else {
+            pm.getPackageInfo(appContext.packageName, PackageManager.GET_SIGNATURES).signatures
+        }
+
+    @Suppress("DEPRECATION", "PackageManagerGetSignatures")
+    private fun archiveSignatures(pm: PackageManager, apkPath: String): Array<Signature>? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pm.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNING_CERTIFICATES)
+                ?.signingInfo?.apkContentsSigners
+        } else {
+            pm.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNATURES)?.signatures
+        }
+
+    // 将每个签名证书的原始字节转成十六进制串，集合比较即为逐字节比较。
+    private fun signatureBytes(signatures: Array<Signature>?): Set<String> {
+        if (signatures.isNullOrEmpty()) return emptySet()
+        return signatures.mapTo(mutableSetOf()) { signature ->
+            signature.toByteArray().joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
+        }
     }
 
     private fun sha256(file: File): String {

@@ -70,11 +70,11 @@ fun HazardMap(
     }
 
     DisposableEffect(lifecycleOwner, mapView, controller) {
+        // onDestroy 仅在 onDispose 调用一次；不要在 observer 里重复调用，避免二次销毁。
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> mapView.onResume()
                 Lifecycle.Event.ON_PAUSE -> mapView.onPause()
-                Lifecycle.Event.ON_DESTROY -> mapView.onDestroy()
                 else -> Unit
             }
         }

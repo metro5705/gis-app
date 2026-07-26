@@ -15,6 +15,7 @@ import com.local.hazardmanagement.update.InstallLaunchResult
 import com.local.hazardmanagement.update.UpdatePolicy
 import com.amap.api.maps.MapsInitializer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -67,6 +68,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val _state = MutableStateFlow(AppUiState())
     val state: StateFlow<AppUiState> = _state
     private var hasStarted = false
+    private var refreshJob: Job? = null
 
     fun start() {
         if (hasStarted) return
@@ -305,7 +307,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val snapshot = _state.value
         val token = snapshot.token ?: return
         val config = snapshot.configuration ?: return
-        viewModelScope.launch {
+        // 取消上一次仍在进行的刷新，避免并发响应乱序写回，仅保留最新一次结果。
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
             _state.update { it.copy(isLoading = true, errorMessage = null) }
             val result = withContext(Dispatchers.IO) {
                 runCatching {

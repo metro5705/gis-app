@@ -27,8 +27,8 @@ test('separates rate-limit buckets by ip even for the same username elsewhere', 
     assert.notEqual(first, second);
 });
 
-test('falls back to user-agent when no device id is present', () => {
-    const first = getLoginAttemptKey(makeReq({ ip: '1.1.1.1', userAgent: 'UA-1' }));
-    const second = getLoginAttemptKey(makeReq({ ip: '1.1.1.1', userAgent: 'UA-2' }));
-    assert.notEqual(first, second);
+test('ignores spoofable client headers so a single IP cannot bypass the limiter', () => {
+    const first = getLoginAttemptKey(makeReq({ ip: '1.1.1.1', deviceId: 'device-a', userAgent: 'UA-1' }));
+    const second = getLoginAttemptKey(makeReq({ ip: '1.1.1.1', deviceId: 'device-b', userAgent: 'UA-2' }));
+    assert.equal(first, second);
 });

@@ -94,7 +94,7 @@ class HazardAppUiTest {
 
         compose.onNodeWithText("设置").performClick()
         compose.onNodeWithText("账号").assertIsDisplayed()
-        compose.onNodeWithText("当前版本：0.0.2（2）").assertIsDisplayed()
+        compose.onNodeWithText("当前版本：${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）").assertIsDisplayed()
         compose.onNodeWithText("检查更新").assertIsDisplayed()
         compose.onNodeWithText("退出登录").assertIsDisplayed()
     }

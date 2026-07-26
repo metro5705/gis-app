@@ -4,6 +4,12 @@ const { normalizeUserRegionConfig } = require('../lib/region-access');
 const { shouldRequirePasswordChange } = require('../lib/password-policy');
 
 // JWT_SECRET must be set via environment variable in production
+if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
+    throw new Error('JWT_SECRET environment variable must be set in production');
+}
+if (!process.env.JWT_SECRET) {
+    console.warn('[SECURITY WARNING] JWT_SECRET is not set; using an insecure development-only fallback secret. Do NOT run this in production.');
+}
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-only-secret-change-in-production';
 
 // Verify JWT token
@@ -19,6 +25,12 @@ const authenticate = async (req, res, next) => {
         const token = authHeader.substring(7);
         const decoded = jwt.verify(token, JWT_SECRET);
         const user = await users.findOne({ _id: decoded.userId });
+        // Reject tokens whose version is stale (e.g. after logout invalidated them).
+        // Missing tokenVersion on either side defaults to 0, so pre-existing tokens stay valid.
+        if (user && (decoded.tokenVersion || 0) !== (user.tokenVersion || 0)) {
+            req.user = null;
+            return next();
+        }
         const regionConfig = user ? normalizeUserRegionConfig(user) : null;
         req.user = user ? {
             id: user._id,

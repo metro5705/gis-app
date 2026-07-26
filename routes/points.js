@@ -334,6 +334,47 @@ function getMediaStageLimit(stage) {
 }
 
 // Configure multer for media upload (images and videos)
+const ALLOWED_IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp']);
+const ALLOWED_VIDEO_EXTENSIONS = new Set(['mp4', 'webm', 'mov', 'avi', 'mkv']);
+const ALLOWED_MEDIA_EXTENSIONS = new Set([...ALLOWED_IMAGE_EXTENSIONS, ...ALLOWED_VIDEO_EXTENSIONS]);
+// Fixed mimetype -> canonical safe extension map. Anything not listed (e.g. image/svg+xml, text/html)
+// falls back to the whitelisted original extension, and is otherwise rejected.
+const MEDIA_MIME_EXTENSION_MAP = {
+    'image/jpeg': 'jpg',
+    'image/pjpeg': 'jpg',
+    'image/png': 'png',
+    'image/gif': 'gif',
+    'image/webp': 'webp',
+    'video/mp4': 'mp4',
+    'video/webm': 'webm',
+    'video/quicktime': 'mov',
+    'video/x-msvideo': 'avi',
+    'video/avi': 'avi',
+    'video/x-matroska': 'mkv'
+};
+
+function getUploadExtension(file) {
+    return path.extname(String((file && file.originalname) || '').toLowerCase()).slice(1);
+}
+
+// Resolve a canonical, safe extension for a validated upload. Returns null when the type
+// cannot be trusted (unknown mimetype + non-whitelisted extension, or SVG), so callers reject it.
+function resolveSafeMediaExtension(file) {
+    const mimetype = String((file && file.mimetype) || '').toLowerCase();
+    if (mimetype === 'image/svg+xml') {
+        return null;
+    }
+    const mappedExt = MEDIA_MIME_EXTENSION_MAP[mimetype];
+    if (mappedExt) {
+        return mappedExt;
+    }
+    const originalExt = getUploadExtension(file);
+    if (ALLOWED_MEDIA_EXTENSIONS.has(originalExt)) {
+        return originalExt;
+    }
+    return null;
+}
+
 const storage = multer.diskStorage({
     destination: (req, file, cb) => {
         const uploadDir = path.join(__dirname, '../public/uploads');
@@ -343,7 +384,12 @@ const storage = multer.diskStorage({
         cb(null, uploadDir);
     },
     filename: (req, file, cb) => {
-        const uniqueName = `${Date.now()}-${Math.round(Math.random() * 1E9)}${path.extname(file.originalname)}`;
+        const safeExt = resolveSafeMediaExtension(file);
+        if (!safeExt) {
+            cb(new Error('Only image or video files are allowed'));
+            return;
+        }
+        const uniqueName = `${Date.now()}-${Math.round(Math.random() * 1E9)}.${safeExt}`;
         cb(null, uniqueName);
     }
 });
@@ -352,13 +398,18 @@ const upload = multer({
     storage,
     limits: { fileSize: MAX_VIDEO_SIZE_BYTES },
     fileFilter: (req, file, cb) => {
-        const allowedImageTypes = /jpeg|jpg|png|gif|webp/;
-        const allowedVideoTypes = /mp4|webm|mov|avi|mkv/;
-        const extname = file.originalname.toLowerCase();
-        const ext = path.extname(extname).slice(1);
+        const ext = getUploadExtension(file);
+        const mimetype = String((file && file.mimetype) || '').toLowerCase();
 
-        const isImage = allowedImageTypes.test(ext) || file.mimetype.startsWith('image/');
-        const isVideo = allowedVideoTypes.test(ext) || file.mimetype.startsWith('video/');
+        // Extension must be in the whitelist AND the mimetype prefix must match that category.
+        // Both conditions are required, and image/svg+xml is rejected explicitly.
+        const isImage = ALLOWED_IMAGE_EXTENSIONS.has(ext) && mimetype.startsWith('image/');
+        const isVideo = ALLOWED_VIDEO_EXTENSIONS.has(ext) && mimetype.startsWith('video/');
+
+        if (mimetype === 'image/svg+xml' || !resolveSafeMediaExtension(file) || (!isImage && !isVideo)) {
+            cb(new Error('Only image or video files are allowed'));
+            return;
+        }
 
         if (isImage) {
             if (file.size && file.size > MAX_IMAGE_SIZE_BYTES) {
@@ -369,12 +420,7 @@ const upload = multer({
             return;
         }
 
-        if (isVideo) {
-            cb(null, true);
-            return;
-        }
-
-        cb(new Error('Only image or video files are allowed'));
+        cb(null, true);
     }
 });
 function isVideoUploadFile(file) {
@@ -424,48 +470,147 @@ function isAllowedWatermarkHost(hostname, allowlist = WATERMARK_SOURCE_ALLOWED_H
     return allowlist.some(host => hostname === host || hostname.endsWith(`.${host}`));
 }
 
+const WATERMARK_FETCH_TIMEOUT_MS = 5000;
+const WATERMARK_MAX_REDIRECTS = 5;
+const WATERMARK_MAX_RESPONSE_BYTES = 1024 * 1024; // 1MB
+
+function isPrivateIpv4(ip) {
+    const parts = String(ip).split('.').map(part => Number.parseInt(part, 10));
+    if (parts.length !== 4 || parts.some(part => !Number.isInteger(part) || part < 0 || part > 255)) {
+        return true; // Malformed literal -> treat as unsafe.
+    }
+    const [a, b] = parts;
+    if (a === 0) return true;                          // 0.0.0.0/8
+    if (a === 10) return true;                         // 10.0.0.0/8
+    if (a === 127) return true;                        // 127.0.0.0/8 loopback
+    if (a === 169 && b === 254) return true;           // 169.254.0.0/16 link-local
+    if (a === 172 && b >= 16 && b <= 31) return true;  // 172.16.0.0/12
+    if (a === 192 && b === 168) return true;           // 192.168.0.0/16
+    if (a >= 224) return true;                         // 224.0.0.0/4 multicast + reserved
+    return false;
+}
+
+// Reject hostnames that are literal private/reserved IPs or localhost. Non-IP hostnames
+// are allowed here (their trust is enforced separately by the watermark host allowlist).
+function isPrivateOrReservedHost(hostname) {
+    let host = String(hostname || '').trim().toLowerCase();
+    if (!host) return true;
+    if (host === 'localhost' || host.endsWith('.localhost')) return true;
+    if (host.startsWith('[') && host.endsWith(']')) {
+        host = host.slice(1, -1);
+    }
+    if (host.includes(':')) {
+        // IPv6 literal
+        if (host === '::1' || host === '::') return true;
+        const mapped = host.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
+        if (mapped) return isPrivateIpv4(mapped[1]);
+        const firstHextet = host.split(':')[0];
+        if (/^f[cd][0-9a-f]{0,2}$/.test(firstHextet)) return true; // fc00::/7 unique-local
+        if (/^fe[89ab][0-9a-f]?$/.test(firstHextet)) return true;  // fe80::/10 link-local
+        return false;
+    }
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+        return isPrivateIpv4(host);
+    }
+    return false;
+}
+
+// Validate a target URL for the watermark fetchers: parseable, http(s), on the allowlist,
+// and not pointing at a private/reserved IP literal. Throws on failure.
+function assertSafeWatermarkTarget(targetUrl, allowlist = WATERMARK_SOURCE_ALLOWED_HOSTS) {
+    let parsed;
+    try {
+        parsed = new URL(targetUrl);
+    } catch (err) {
+        throw new Error('Invalid watermark URL');
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new Error('Unsupported watermark protocol');
+    }
+    if (!isAllowedWatermarkHost(parsed.hostname, allowlist) || isPrivateOrReservedHost(parsed.hostname)) {
+        throw new Error('Unsupported watermark host');
+    }
+    return parsed;
+}
+
 function fetchJson(jsonUrl) {
     return new Promise((resolve) => {
-        https.get(jsonUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, (response) => {
+        let parsed;
+        try {
+            parsed = assertSafeWatermarkTarget(jsonUrl);
+        } catch (err) {
+            resolve(null);
+            return;
+        }
+        const protocol = parsed.protocol === 'https:' ? https : http;
+        const request = protocol.get(jsonUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } }, (response) => {
             let data = '';
-            response.on('data', chunk => data += chunk);
+            let size = 0;
+            let aborted = false;
+            response.on('data', chunk => {
+                size += chunk.length;
+                if (size > WATERMARK_MAX_RESPONSE_BYTES) {
+                    aborted = true;
+                    request.destroy();
+                    resolve(null);
+                    return;
+                }
+                data += chunk;
+            });
             response.on('end', () => {
+                if (aborted) return;
                 try {
                     resolve(JSON.parse(data));
                 } catch (err) {
                     resolve(null);
                 }
             });
-        }).on('error', () => resolve(null));
+        });
+        request.setTimeout(WATERMARK_FETCH_TIMEOUT_MS, () => {
+            request.destroy(new Error('Watermark request timed out'));
+        });
+        request.on('error', () => resolve(null));
     });
 }
 
-function getRedirectedUrl(inputUrl, maxRedirects = 5) {
+function getRedirectedUrl(inputUrl, maxRedirects = WATERMARK_MAX_REDIRECTS) {
     return new Promise((resolve, reject) => {
-        const protocol = inputUrl.startsWith('https') ? https : http;
+        // Validate every hop: allowlisted host, http(s), and not a private/reserved IP.
+        let parsed;
+        try {
+            parsed = assertSafeWatermarkTarget(inputUrl);
+        } catch (err) {
+            reject(err);
+            return;
+        }
+        const protocol = parsed.protocol === 'https:' ? https : http;
 
-        protocol.get(inputUrl, {
+        const request = protocol.get(inputUrl, {
             headers: { 'User-Agent': 'Mozilla/5.0' }
         }, (response) => {
             if (response.statusCode >= 300 && response.statusCode < 400 && response.headers.location) {
-                if (maxRedirects === 0) {
+                response.resume();
+                if (maxRedirects <= 0) {
                     reject(new Error('Too many redirects'));
                     return;
                 }
 
                 let redirectUrl = response.headers.location;
                 if (!redirectUrl.startsWith('http')) {
-                    const base = new URL(inputUrl);
-                    redirectUrl = `${base.protocol}//${base.host}${redirectUrl}`;
+                    redirectUrl = `${parsed.protocol}//${parsed.host}${redirectUrl}`;
                 }
 
                 getRedirectedUrl(redirectUrl, maxRedirects - 1).then(resolve).catch(reject);
             } else {
+                response.resume();
                 resolve(inputUrl);
             }
+        });
 
-            response.resume();
-        }).on('error', reject);
+        request.setTimeout(WATERMARK_FETCH_TIMEOUT_MS, () => {
+            request.destroy(new Error('Watermark request timed out'));
+        });
+        request.on('error', reject);
     });
 }
 
@@ -678,15 +823,24 @@ function resizeQrImage(image, targetLongEdge) {
     return image.clone().resize(Jimp.AUTO, targetLongEdge, Jimp.RESIZE_BICUBIC);
 }
 
+const WATERMARK_DECODE_MAX_SOURCE_LONG_EDGE = 2000;
+const WATERMARK_DECODE_MAX_ATTEMPTS = 120;
+
 async function decodeWatermarkUrlFromImageBuffer(buffer) {
-    const baseImage = await Jimp.read(buffer);
-    const scaleTargets = [null, 2800, 2200, 1800, 1400, 1000];
+    let baseImage = await Jimp.read(buffer);
+
+    // Bound the working resolution first so a huge upload cannot inflate every
+    // downstream crop/resize/decode into an expensive operation.
+    const sourceLongEdge = Math.max(baseImage.bitmap.width, baseImage.bitmap.height);
+    if (sourceLongEdge > WATERMARK_DECODE_MAX_SOURCE_LONG_EDGE) {
+        baseImage = resizeQrImage(baseImage, WATERMARK_DECODE_MAX_SOURCE_LONG_EDGE);
+    }
+
+    const scaleTargets = [null, 1400, 1000];
     const regions = [
         { x: 0, y: 0, width: 1, height: 1 },
         { x: 0.52, y: 0, width: 0.48, height: 0.48 },
-        { x: 0.58, y: 0.02, width: 0.30, height: 0.24 },
         { x: 0.60, y: 0.04, width: 0.34, height: 0.34 },
-        { x: 0.66, y: 0.04, width: 0.22, height: 0.20 },
         { x: 0.66, y: 0.06, width: 0.26, height: 0.26 }
     ];
     const variants = [
@@ -700,11 +854,16 @@ async function decodeWatermarkUrlFromImageBuffer(buffer) {
         { normalize: true, greyscale: true, blur: 1, contrast: 0.7 }
     ];
 
+    let attempts = 0;
     for (const region of regions) {
         const cropped = cropQrRegion(baseImage, region);
         for (const targetLongEdge of scaleTargets) {
             const resized = resizeQrImage(cropped, targetLongEdge);
             for (const variant of variants) {
+                if (attempts >= WATERMARK_DECODE_MAX_ATTEMPTS) {
+                    return '';
+                }
+                attempts += 1;
                 const decoded = tryDecodeQr(preprocessQrVariant(resized, variant));
                 if (decoded) {
                     return decoded;
@@ -1017,7 +1176,9 @@ router.post('/batch', requireRole('advanced', 'admin'), requireMutableViewMode, 
         // Get existing points for duplicate check
         const existingPoints = await points.find({});
         const existingCoords = new Set(
-            existingPoints.map(p => `${p.lng.toFixed(6)},${p.lat.toFixed(6)}`)
+            existingPoints
+                .filter(p => Number.isFinite(p.lng) && Number.isFinite(p.lat))
+                .map(p => `${p.lng.toFixed(6)},${p.lat.toFixed(6)}`)
         );
 
         const imported = [];

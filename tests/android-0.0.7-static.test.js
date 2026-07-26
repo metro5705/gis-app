@@ -106,7 +106,9 @@ test('Android release build enables code and resource shrinking', () => {
   const build = read('gis-app-android', 'app', 'build.gradle.kts');
   assert.match(build, /release \{[\s\S]*isMinifyEnabled = true/);
   assert.match(build, /release \{[\s\S]*isShrinkResources = true/);
-  assert.match(build, /signingConfig = signingConfigs\.getByName\("debug"\)/);
+  assert.match(build, /signingConfig = if \(hasReleaseSigning\)/);
+  assert.match(build, /signingConfigs\.getByName\("release"\)/);
+  assert.match(build, /signingConfigs\.getByName\("debug"\)/);
 });
 
 test('Android build does not embed Amap credentials', () => {
@@ -124,8 +126,8 @@ test('Android release keeps Gson API DTO names during R8 optimization', () => {
   assert.match(rules, /-keep class com\.local\.hazardmanagement\.network\.ErrorEnvelope \{ \*; \}/);
 });
 
-test('Android package version is 0.0.6', () => {
+test('Android package version is 0.0.7', () => {
   const build = read('gis-app-android', 'app', 'build.gradle.kts');
-  assert.match(build, /versionCode = 6/);
-  assert.match(build, /versionName = "0\.0\.6"/);
+  assert.match(build, /versionCode = 7/);
+  assert.match(build, /versionName = "0\.0\.7"/);
 });
