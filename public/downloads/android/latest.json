@@ -1,9 +1,9 @@
 {
-  "version_name": "0.0.7",
-  "version_code": 7,
-  "apk_file": "gis-app-android-0.0.7.apk",
-  "sha256": "a79797341e8756a6c654874380ed8ac7731ec36ea7e18e26b79e0d969aa0b77a",
+  "version_name": "0.0.8",
+  "version_code": 8,
+  "apk_file": "gis-app-android-0.0.8.apk",
+  "sha256": "705461d2375569b7471c8e1c3d1cb31b768e25bfa922c69b5b59ccc0ac7d74c5",
   "size_bytes": 39126219,
-  "release_notes": "安全性和客户端稳定性优化：会话登出失效、媒体上传校验及权限与备份设置改进。",
-  "published_at": "2026-07-26T15:22:48.027Z"
+  "release_notes": "修复首次安装启动时误报登录已失效，优化公开配置与登录前初始化。",
+  "published_at": "2026-08-12T14:06:48.019Z"
 }

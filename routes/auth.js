@@ -2,12 +2,35 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { users } = require('../db/database');
-const { JWT_SECRET } = require('../middleware/auth');
+const { JWT_SECRET, AUTH_COOKIE_NAME } = require('../middleware/auth');
 const { addLog, LOG_TYPES } = require('./logs');
 const { normalizeUserRegionConfig } = require('../lib/region-access');
 const { validatePassword, isSamePasswordText, shouldRequirePasswordChange } = require('../lib/password-policy');
 
 const router = express.Router();
+
+// Cookie 有效期与 JWT 一致（7 天）
+const COOKIE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const isProduction = process.env.NODE_ENV === 'production';
+
+function buildAuthCookieOptions() {
+    return {
+        httpOnly: true,        // 防止 JS 读取，防 XSS 窃取
+        secure: isProduction,  // 生产环境仅 HTTPS 传输
+        sameSite: 'lax',       // 防 CSRF，允许同站导航携带
+        path: '/',             // 全站有效（uploads 在根路径下）
+        maxAge: COOKIE_MAX_AGE_MS
+    };
+}
+
+function clearAuthCookieOptions() {
+    return {
+        httpOnly: true,
+        secure: isProduction,
+        sameSite: 'lax',
+        path: '/'
+    };
+}
 
 // Login
 router.post('/login', async (req, res) => {
@@ -38,6 +61,9 @@ router.post('/login', async (req, res) => {
 
         // Record login log
         await addLog(LOG_TYPES.LOGIN, user._id, user.username, { ip: req.ip });
+
+        // 设置 HttpOnly cookie，供静态资源（/uploads 图片/视频）鉴权使用
+        res.cookie(AUTH_COOKIE_NAME, token, buildAuthCookieOptions());
 
         res.json({
             token,
@@ -112,6 +138,8 @@ router.post('/logout', async (req, res) => {
         const user = await users.findOne({ _id: req.user.id });
         const nextTokenVersion = ((user && user.tokenVersion) || 0) + 1;
         await users.update({ _id: req.user.id }, { $set: { tokenVersion: nextTokenVersion } });
+        // 清除静态资源鉴权 cookie
+        res.clearCookie(AUTH_COOKIE_NAME, clearAuthCookieOptions());
         res.json({ success: true });
     } catch (err) {
         res.status(500).json({ error: '服务器错误' });

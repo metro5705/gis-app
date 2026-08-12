@@ -1,6 +1,7 @@
 ﻿// Admin Console - Main Script
 let currentUser = null;
 let selectedPointIds = new Set();
+let selectedRecycleBinIds = new Set();
 let pendingExportScope = 'all';
 
 // Role labels
@@ -383,8 +384,26 @@ async function handleViewModeToggle() {
     showToast(`已切换到${isAcceptanceMode() ? '验收模式' : '施工模式'}`, 'success');
 }
 
+function syncThemeFromStorage() {
+    const savedTheme = localStorage.getItem('theme') === 'dark' ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', savedTheme);
+}
+
+window.addEventListener('storage', (event) => {
+    if (event.key === 'theme') {
+        syncThemeFromStorage();
+    }
+});
+window.addEventListener('pageshow', syncThemeFromStorage);
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+        syncThemeFromStorage();
+    }
+});
+
 // Initialize
 document.addEventListener('DOMContentLoaded', async () => {
+    syncThemeFromStorage();
     applyViewModeUI();
     await checkAuth();
     if (!currentUser || (currentUser.role !== 'admin' && currentUser.role !== 'advanced')) return;
@@ -664,6 +683,15 @@ function initEventListeners() {
     const recycleBinTableBody = document.getElementById('recycleBinTableBody');
     if (recycleBinTableBody) {
         recycleBinTableBody.addEventListener('click', handleRecycleBinAction);
+        recycleBinTableBody.addEventListener('change', handleRecycleBinSelectionChange);
+    }
+    const selectAllRecycleBinItems = document.getElementById('selectAllRecycleBinItems');
+    if (selectAllRecycleBinItems) {
+        selectAllRecycleBinItems.addEventListener('change', handleSelectAllRecycleBinItems);
+    }
+    const batchDeleteRecycleBinBtn = document.getElementById('batchDeleteRecycleBinBtn');
+    if (batchDeleteRecycleBinBtn) {
+        batchDeleteRecycleBinBtn.addEventListener('click', handleBatchDeleteRecycleBinItems);
     }
 
     // Close modals
@@ -741,17 +769,71 @@ async function switchTab(tabId) {
 
 // =============== Recycle Bin ===============
 
+function updateRecycleBinSelectionState() {
+    const checkboxes = Array.from(document.querySelectorAll('.recycle-select-checkbox'));
+    checkboxes.forEach(checkbox => {
+        checkbox.checked = selectedRecycleBinIds.has(checkbox.dataset.recycleId);
+    });
+
+    const selectedCount = checkboxes.filter(checkbox => checkbox.checked).length;
+    const selectAllCheckbox = document.getElementById('selectAllRecycleBinItems');
+    if (selectAllCheckbox) {
+        selectAllCheckbox.checked = checkboxes.length > 0 && selectedCount === checkboxes.length;
+        selectAllCheckbox.indeterminate = selectedCount > 0 && selectedCount < checkboxes.length;
+        selectAllCheckbox.disabled = checkboxes.length === 0;
+    }
+
+    const batchDeleteButton = document.getElementById('batchDeleteRecycleBinBtn');
+    if (batchDeleteButton) {
+        batchDeleteButton.disabled = selectedCount === 0;
+        batchDeleteButton.textContent = selectedCount > 0
+            ? `批量永久删除（${selectedCount}）`
+            : '批量永久删除';
+    }
+}
+
+function handleRecycleBinSelectionChange(event) {
+    const checkbox = event.target.closest('.recycle-select-checkbox');
+    if (!checkbox) return;
+    const id = checkbox.dataset.recycleId;
+    if (!id) return;
+
+    if (checkbox.checked) {
+        selectedRecycleBinIds.add(id);
+    } else {
+        selectedRecycleBinIds.delete(id);
+    }
+    updateRecycleBinSelectionState();
+}
+
+function handleSelectAllRecycleBinItems(event) {
+    document.querySelectorAll('.recycle-select-checkbox').forEach(checkbox => {
+        const id = checkbox.dataset.recycleId;
+        checkbox.checked = event.target.checked;
+        if (!id) return;
+        if (event.target.checked) {
+            selectedRecycleBinIds.add(id);
+        } else {
+            selectedRecycleBinIds.delete(id);
+        }
+    });
+    updateRecycleBinSelectionState();
+}
+
 async function loadRecycleBin() {
     if (!currentUser || currentUser.role !== 'admin') return;
     const tbody = document.getElementById('recycleBinTableBody');
     if (!tbody) return;
-    tbody.innerHTML = '<tr><td colspan="6" class="loading">加载中...</td></tr>';
+    selectedRecycleBinIds.clear();
+    tbody.innerHTML = '<tr><td colspan="7" class="loading">加载中...</td></tr>';
+    updateRecycleBinSelectionState();
 
     try {
         const data = await api.getRecycleBinItems();
         const items = Array.isArray(data.items) ? data.items : [];
         if (items.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="6" class="loading">回收站为空</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="7" class="loading">回收站为空</td></tr>';
+            updateRecycleBinSelectionState();
             return;
         }
 
@@ -778,6 +860,7 @@ async function loadRecycleBin() {
 
             return `
                 <tr>
+                    <td><input type="checkbox" class="recycle-select-checkbox" data-recycle-id="${escapeHtml(item.id)}" aria-label="选择回收站项目"></td>
                     <td><span class="recycle-type-badge ${escapeHtml(item.item_type)}">${typeLabel}</span></td>
                     <td>${content}</td>
                     <td>${escapeHtml(item.point_name || '-')}</td>
@@ -790,9 +873,29 @@ async function loadRecycleBin() {
                 </tr>
             `;
         }).join('');
+        updateRecycleBinSelectionState();
     } catch (err) {
-        tbody.innerHTML = '<tr><td colspan="6" class="loading">加载失败</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="7" class="loading">加载失败</td></tr>';
+        updateRecycleBinSelectionState();
         showToast('加载回收站失败: ' + err.message, 'error');
+    }
+}
+
+async function handleBatchDeleteRecycleBinItems() {
+    if (!currentUser || currentUser.role !== 'admin') return;
+    const ids = Array.from(selectedRecycleBinIds);
+    if (ids.length === 0) return;
+    if (!confirm(`将永久删除选中的 ${ids.length} 个项目，删除后无法恢复，确定继续吗？`)) return;
+
+    const button = document.getElementById('batchDeleteRecycleBinBtn');
+    if (button) button.disabled = true;
+    try {
+        const result = await api.permanentlyDeleteRecycleBinItems(ids);
+        showToast(`已永久删除 ${result.deleted_count || ids.length} 个项目`, 'success');
+        await loadRecycleBin();
+    } catch (err) {
+        updateRecycleBinSelectionState();
+        showToast('批量永久删除失败: ' + err.message, 'error');
     }
 }
 

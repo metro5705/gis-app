@@ -657,6 +657,7 @@ function getFormMediaIds(stage) {
     return {
         inputId: `point${suffix}Media`,
         selectBtnId: `select${suffix}MediaBtn`,
+        pasteBtnId: `paste${suffix}MediaBtn`,
         existingPreviewId: `existing${suffix}MediaPreview`,
         selectedPreviewId: `selected${suffix}FilesPreview`
     };
@@ -890,6 +891,7 @@ function setupDetailMediaSection(windowEl, pointId, stage, images) {
     const uploadDiv = section.querySelector('.image-upload');
     const fileInput = section.querySelector('.image-input');
     const uploadBtn = section.querySelector('.upload-image-btn');
+    const clipboardBtn = section.querySelector('.clipboard-image-btn');
     const mediaItems = buildMediaItems(images);
     const cacheKey = getMediaCacheKey('detail', pointId, normalizedStage);
 
@@ -927,11 +929,15 @@ function setupDetailMediaSection(windowEl, pointId, stage, images) {
         fileInput.value = '';
         fileInput.onchange = null;
         uploadBtn.onclick = null;
+        if (clipboardBtn) clipboardBtn.onclick = null;
         return;
     }
 
     uploadBtn.onclick = () => fileInput.click();
     fileInput.onchange = (e) => handleDetailImageUpload(e, pointId, normalizedStage);
+    if (clipboardBtn) {
+        clipboardBtn.onclick = () => handleDetailClipboardImage(pointId, normalizedStage);
+    }
 }
 
 function closeAllNavigationMenus() {
@@ -1206,25 +1212,44 @@ document.addEventListener('DOMContentLoaded', async () => {
     await focusPointFromUrl();
 });
 
+function normalizeTheme(theme) {
+    return theme === 'dark' ? 'dark' : 'light';
+}
+
+function applyTheme(theme, { persist = false } = {}) {
+    const normalizedTheme = normalizeTheme(theme);
+    document.documentElement.setAttribute('data-theme', normalizedTheme);
+    if (persist) {
+        localStorage.setItem('theme', normalizedTheme);
+    }
+    if (map) {
+        map.setMapStyle(normalizedTheme === 'light' ? 'normal' : 'amap://styles/dark');
+    }
+}
+
 // Initialize theme from localStorage
 function initTheme() {
-    const savedTheme = localStorage.getItem('theme') || 'light';
-    document.documentElement.setAttribute('data-theme', savedTheme);
+    applyTheme(localStorage.getItem('theme') || 'light');
 }
 
 // Toggle theme
 function toggleTheme() {
     const currentTheme = document.documentElement.getAttribute('data-theme');
     const newTheme = currentTheme === 'light' ? 'dark' : 'light';
-    document.documentElement.setAttribute('data-theme', newTheme);
-    localStorage.setItem('theme', newTheme);
-
-    // Update map style (老版本工作的方式)
-    if (map) {
-        const mapStyle = newTheme === 'light' ? 'normal' : 'amap://styles/dark';
-        map.setMapStyle(mapStyle);
-    }
+    applyTheme(newTheme, { persist: true });
 }
+
+window.addEventListener('storage', (event) => {
+    if (event.key === 'theme') {
+        initTheme();
+    }
+});
+window.addEventListener('pageshow', initTheme);
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+        initTheme();
+    }
+});
 
 // Load Amap script dynamically using configured API key & security code
 async function loadAmapScript() {
@@ -1660,6 +1685,7 @@ function initEventListeners() {
     MEDIA_STAGES.forEach(stage => {
         const mediaIds = getFormMediaIds(stage);
         const selectBtn = document.getElementById(mediaIds.selectBtnId);
+        const pasteBtn = document.getElementById(mediaIds.pasteBtnId);
         const mediaInput = document.getElementById(mediaIds.inputId);
 
         if (selectBtn && mediaInput) {
@@ -1670,6 +1696,10 @@ function initEventListeners() {
             mediaInput.addEventListener('change', (e) => {
                 updateSelectedFilesPreview(e.target.files, stage);
             });
+        }
+
+        if (pasteBtn) {
+            pasteBtn.addEventListener('click', () => handlePendingClipboardImage(stage));
         }
     });
 
@@ -1821,7 +1851,7 @@ async function checkAuth() {
             loadSearchData();
         }
     } catch (err) {
-        api.logout();
+        await api.logout();
         updateUIForGuest();
     }
 }
@@ -2003,7 +2033,12 @@ async function handleLogin() {
 
 // Logout
 async function logout() {
-    api.logout();
+    closeAllDetailWindows();
+    const pointModal = document.getElementById('pointModal');
+    if (pointModal && pointModal.style.display !== 'none') {
+        closeEditWindow();
+    }
+    await api.logout();
     updateUIForGuest();
     stopAutoLogoutTimer();
     await loadPoints();
@@ -2704,6 +2739,65 @@ function renderAllEditExistingMedia(pointId) {
     MEDIA_STAGES.forEach(stage => renderEditExistingMedia(pointId, stage));
 }
 
+const CLIPBOARD_IMAGE_EXTENSIONS = {
+    'image/jpeg': 'jpg',
+    'image/png': 'png',
+    'image/gif': 'gif',
+    'image/webp': 'webp'
+};
+
+async function readClipboardImageFile() {
+    if (!window.isSecureContext) {
+        throw new Error('从剪贴板添加图片需要通过 HTTPS 访问');
+    }
+    if (!navigator.clipboard || typeof navigator.clipboard.read !== 'function') {
+        throw new Error('当前浏览器不支持读取剪贴板图片');
+    }
+
+    const clipboardItems = await navigator.clipboard.read();
+    let foundUnsupportedImage = false;
+    for (const item of clipboardItems) {
+        const imageType = item.types.find(type => String(type).toLowerCase().startsWith('image/'));
+        if (!imageType) continue;
+
+        const normalizedType = String(imageType).toLowerCase();
+        const extension = CLIPBOARD_IMAGE_EXTENSIONS[normalizedType];
+        if (!extension) {
+            foundUnsupportedImage = true;
+            continue;
+        }
+
+        const blob = await item.getType(imageType);
+        if (blob.size > MAX_IMAGE_SIZE_BYTES) {
+            throw new Error(`图片大小不能超过${MAX_IMAGE_SIZE_MB}MB`);
+        }
+        return new File([blob], `clipboard-${Date.now()}.${extension}`, { type: normalizedType });
+    }
+
+    if (foundUnsupportedImage) {
+        throw new Error('剪贴板图片格式不受支持，请使用 JPG、PNG、GIF 或 WebP 图片');
+    }
+    throw new Error('剪贴板中没有可添加的图片');
+}
+
+function getClipboardReadErrorMessage(error) {
+    if (error && error.name === 'NotAllowedError') {
+        return '无法读取剪贴板，请允许浏览器访问剪贴板后重试';
+    }
+    return (error && error.message) || '读取剪贴板图片失败';
+}
+
+async function handlePendingClipboardImage(stage) {
+    try {
+        const file = await readClipboardImageFile();
+        if (updateSelectedFilesPreview([file], stage)) {
+            showToast('已从剪贴板添加图片', 'success');
+        }
+    } catch (error) {
+        showToast(getClipboardReadErrorMessage(error), 'error');
+    }
+}
+
 // Update selected files preview with thumbnails
 function updateSelectedFilesPreview(files, stage = 'before') {
     const normalizedStage = normalizeMediaStage(stage);
@@ -2726,7 +2820,7 @@ function updateSelectedFilesPreview(files, stage = 'before') {
             if (mediaInput) {
                 mediaInput.value = '';
             }
-            return;
+            return false;
         }
         pendingMediaFiles[normalizedStage].push(...newFiles.slice(0, allowedCount));
     } else {
@@ -2738,6 +2832,7 @@ function updateSelectedFilesPreview(files, stage = 'before') {
     if (mediaInput) {
         mediaInput.value = '';
     }
+    return true;
 }
 
 // Render pending media files with thumbnails
@@ -3175,6 +3270,7 @@ function onMarkerDrag(e) {
 function updateUploadButtonState(stage, currentCount) {
     const mediaIds = getFormMediaIds(stage);
     const selectBtn = document.getElementById(mediaIds.selectBtnId);
+    const pasteBtn = document.getElementById(mediaIds.pasteBtnId);
     const mediaInput = document.getElementById(mediaIds.inputId);
     if (!selectBtn || !mediaInput) return;
 
@@ -3182,10 +3278,12 @@ function updateUploadButtonState(stage, currentCount) {
     if (currentCount >= mediaLimit) {
         selectBtn.textContent = `已达上传上限 (${mediaLimit}个)`;
         selectBtn.disabled = true;
+        if (pasteBtn) pasteBtn.disabled = true;
         mediaInput.disabled = true;
     } else {
         selectBtn.textContent = '选择文件（图片≤20MB，视频≤50MB）';
         selectBtn.disabled = false;
+        if (pasteBtn) pasteBtn.disabled = false;
         mediaInput.disabled = false;
     }
 }
@@ -3317,6 +3415,12 @@ async function saveAcceptanceWorkload() {
 }
 
 // Handle point submission
+function isCoordinateWithinAllowedRange(value) {
+    if (String(value).trim() === '') return false;
+    const parsedValue = Number(value);
+    return Number.isFinite(parsedValue) && parsedValue >= -180 && parsedValue <= 180;
+}
+
 async function handlePointSubmit() {
     if (isPointSubmitting) {
         showToast('正在保存，请勿重复点击', 'warning');
@@ -3331,8 +3435,17 @@ async function handlePointSubmit() {
     const reporter = document.getElementById('pointReporter').value;
     const remark = document.getElementById('pointRemark').value;
 
-    const parsedLng = parseFloat(lng);
-    const parsedLat = parseFloat(lat);
+    if (!isCoordinateWithinAllowedRange(lng) || !isCoordinateWithinAllowedRange(lat)) {
+        showToast('经纬度只允许录入 -180 到 180 之间的值', 'error');
+        const invalidInput = !isCoordinateWithinAllowedRange(lng)
+            ? document.getElementById('pointLng')
+            : document.getElementById('pointLat');
+        if (invalidInput) invalidInput.focus();
+        return;
+    }
+
+    const parsedLng = Number(lng);
+    const parsedLat = Number(lat);
     const color = isAcceptanceMode() ? 'blue' : progressValue;
     const acceptanceStatus = isAcceptanceMode() ? normalizeAcceptanceStatus(progressValue) : 'pending_acceptance';
     const resolvedUrgency = resolveUrgencyForColor(color, urgency);
@@ -3542,6 +3655,25 @@ async function handleDetailImageUpload(e, pointId, stage) {
     const files = Array.from((e.target && e.target.files) || []);
     if (files.length === 0) return;
 
+    try {
+        await uploadDetailMediaFiles(files, pointId, stage);
+    } finally {
+        e.target.value = '';
+    }
+}
+
+async function handleDetailClipboardImage(pointId, stage) {
+    try {
+        const file = await readClipboardImageFile();
+        await uploadDetailMediaFiles([file], pointId, stage);
+    } catch (error) {
+        showToast(getClipboardReadErrorMessage(error), 'error');
+    }
+}
+
+async function uploadDetailMediaFiles(files, pointId, stage) {
+    if (!Array.isArray(files) || files.length === 0) return;
+
     const normalizedStage = normalizeMediaStage(stage);
     const cacheKey = getMediaCacheKey('detail', pointId, normalizedStage);
     let currentCount = (pointMediaCache[cacheKey] || []).length;
@@ -3551,61 +3683,57 @@ async function handleDetailImageUpload(e, pointId, stage) {
 
     showToast('正在上传 ' + files.length + ' 个文件...', 'info');
 
-    try {
-        for (const file of files) {
-            try {
-                if (currentCount >= mediaLimit) {
-                    uploadFailures.push({
-                        fileName: file.name,
-                        stage: normalizedStage,
-                        reason: `${MEDIA_STAGE_LABELS[normalizedStage]}最多只能上传${mediaLimit}个文件`
-                    });
-                    continue;
-                }
-
-                const isVideo = file.type.startsWith('video/');
-                const maxSize = isVideo ? MAX_VIDEO_SIZE_BYTES : MAX_IMAGE_SIZE_BYTES;
-                const maxSizeMB = isVideo ? MAX_VIDEO_SIZE_MB : MAX_IMAGE_SIZE_MB;
-
-                if (file.size > maxSize) {
-                    uploadFailures.push({
-                        fileName: file.name,
-                        stage: normalizedStage,
-                        reason: (isVideo ? '视频' : '图片') + '大小不能超过' + maxSizeMB + 'MB'
-                    });
-                    continue;
-                }
-
-                await api.uploadImage(pointId, file, normalizedStage);
-                currentCount += 1;
-                successCount += 1;
-            } catch (err) {
+    for (const file of files) {
+        try {
+            if (currentCount >= mediaLimit) {
                 uploadFailures.push({
                     fileName: file.name,
                     stage: normalizedStage,
-                    reason: normalizeUploadFailureReason(err && err.message)
+                    reason: `${MEDIA_STAGE_LABELS[normalizedStage]}最多只能上传${mediaLimit}个文件`
                 });
+                continue;
             }
-        }
 
-        if (successCount > 0) {
-            closeDetailWindow(pointId);
-            openDetailWindow(pointId);
-        }
+            const isVideo = file.type.startsWith('video/');
+            const maxSize = isVideo ? MAX_VIDEO_SIZE_BYTES : MAX_IMAGE_SIZE_BYTES;
+            const maxSizeMB = isVideo ? MAX_VIDEO_SIZE_MB : MAX_IMAGE_SIZE_MB;
 
-        if (uploadFailures.length > 0) {
-            showToast(
-                successCount > 0
-                    ? `${successCount} 个文件上传成功，${uploadFailures.length} 个失败`
-                    : `${uploadFailures.length} 个文件上传失败`,
-                'warning'
-            );
-            showUploadFailureModal(buildUploadFailureMessage(files.length, uploadFailures));
-        } else {
-            showToast(successCount > 1 ? `成功上传 ${successCount} 个文件` : '上传成功', 'success');
+            if (file.size > maxSize) {
+                uploadFailures.push({
+                    fileName: file.name,
+                    stage: normalizedStage,
+                    reason: (isVideo ? '视频' : '图片') + '大小不能超过' + maxSizeMB + 'MB'
+                });
+                continue;
+            }
+
+            await api.uploadImage(pointId, file, normalizedStage);
+            currentCount += 1;
+            successCount += 1;
+        } catch (err) {
+            uploadFailures.push({
+                fileName: file.name,
+                stage: normalizedStage,
+                reason: normalizeUploadFailureReason(err && err.message)
+            });
         }
-    } finally {
-        e.target.value = '';
+    }
+
+    if (successCount > 0) {
+        closeDetailWindow(pointId);
+        openDetailWindow(pointId);
+    }
+
+    if (uploadFailures.length > 0) {
+        showToast(
+            successCount > 0
+                ? `${successCount} 个文件上传成功，${uploadFailures.length} 个失败`
+                : `${uploadFailures.length} 个文件上传失败`,
+            'warning'
+        );
+        showUploadFailureModal(buildUploadFailureMessage(files.length, uploadFailures));
+    } else {
+        showToast(successCount > 1 ? `成功上传 ${successCount} 个文件` : '上传成功', 'success');
     }
 }
 

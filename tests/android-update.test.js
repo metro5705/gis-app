@@ -11,8 +11,8 @@ test('published Android manifest matches the hosted APK artifact', () => {
     const apkPath = path.join(path.dirname(DEFAULT_MANIFEST_PATH), path.basename(update.apk_url));
     const hash = crypto.createHash('sha256').update(fs.readFileSync(apkPath)).digest('hex');
 
-    assert.equal(update.version_name, '0.0.7');
-    assert.equal(update.version_code, 7);
+    assert.equal(update.version_name, '0.0.8');
+    assert.equal(update.version_code, 8);
     assert.equal(fs.statSync(apkPath).size, update.size_bytes);
     assert.equal(hash, update.sha256);
 });

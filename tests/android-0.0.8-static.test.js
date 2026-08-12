@@ -126,8 +126,8 @@ test('Android release keeps Gson API DTO names during R8 optimization', () => {
   assert.match(rules, /-keep class com\.local\.hazardmanagement\.network\.ErrorEnvelope \{ \*; \}/);
 });
 
-test('Android package version is 0.0.7', () => {
+test('Android package version is 0.0.8', () => {
   const build = read('gis-app-android', 'app', 'build.gradle.kts');
-  assert.match(build, /versionCode = 7/);
-  assert.match(build, /versionName = "0\.0\.7"/);
+  assert.match(build, /versionCode = 8/);
+  assert.match(build, /versionName = "0\.0\.8"/);
 });

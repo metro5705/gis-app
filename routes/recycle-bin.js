@@ -149,6 +149,15 @@ function createRecycleBinRouter(options = {}) {
         }
     }
 
+    async function permanentlyDeleteItems(items) {
+        for (const item of items) {
+            await removeRecycleEntry(item._id);
+        }
+        for (const item of items) {
+            await deleteUnreferencedFiles(item);
+        }
+    }
+
     router.get('/', requireRole('admin'), async (req, res) => {
         try {
             const requestedType = String(req.query.type || '').trim().toLowerCase();
@@ -183,6 +192,34 @@ function createRecycleBinRouter(options = {}) {
         }
     });
 
+    router.delete('/batch', requireRole('admin'), async (req, res) => {
+        const ids = Array.isArray(req.body && req.body.ids)
+            ? [...new Set(req.body.ids.map(id => String(id || '').trim()).filter(Boolean))]
+            : [];
+        if (ids.length === 0) {
+            return res.status(400).json({ error: '请选择要永久删除的回收站项目' });
+        }
+        if (ids.length > 200) {
+            return res.status(400).json({ error: '一次最多永久删除 200 个回收站项目' });
+        }
+
+        try {
+            const items = [];
+            for (const id of ids) {
+                const item = await recycleBin.findOne({ _id: id });
+                if (!item) {
+                    return res.status(404).json({ error: `回收站项目不存在：${id}` });
+                }
+                items.push(item);
+            }
+
+            await permanentlyDeleteItems(items);
+            res.json({ success: true, deleted_count: items.length });
+        } catch (error) {
+            res.status(500).json({ error: '批量永久删除失败' });
+        }
+    });
+
     router.delete('/:id', requireRole('admin'), async (req, res) => {
         try {
             const item = await recycleBin.findOne({ _id: req.params.id });
@@ -190,8 +227,7 @@ function createRecycleBinRouter(options = {}) {
                 return res.status(404).json({ error: '回收站项目不存在' });
             }
 
-            await removeRecycleEntry(item._id);
-            await deleteUnreferencedFiles(item);
+            await permanentlyDeleteItems([item]);
             res.json({ success: true });
         } catch (error) {
             res.status(500).json({ error: '永久删除失败' });

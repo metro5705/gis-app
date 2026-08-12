@@ -947,9 +947,12 @@ router.post('/parse-watermark-url', requireAuth, async (req, res) => {
         res.json(result);
     } catch (err) {
         console.error('Parse watermark URL error:', err);
-        res.status(err.status || 500).json({
-            error: err.message || 'Failed to parse watermark data'
-        });
+        const status = err.status || 500;
+        // 仅对客户端输入校验类错误（4xx）返回具体信息，服务端错误（5xx）不泄露详情
+        const message = status < 500
+            ? (err.message || '水印 URL 解析失败')
+            : '水印 URL 解析失败';
+        res.status(status).json({ error: message });
     }
 });
 
@@ -969,9 +972,11 @@ router.post('/parse-watermark-image', requireAuth, watermarkUpload.single('image
         res.json(result);
     } catch (err) {
         console.error('Parse watermark image error:', err);
-        res.status(err.status || 500).json({
-            error: err.message || 'Failed to parse watermark image'
-        });
+        const status = err.status || 500;
+        const message = status < 500
+            ? (err.message || '水印图片解析失败')
+            : '水印图片解析失败';
+        res.status(status).json({ error: message });
     }
 });
 
@@ -1089,6 +1094,15 @@ router.get('/:id', requireAuth, async (req, res) => {
     }
 });
 
+function parseCoordinateWithinAllowedRange(value) {
+    if (typeof value !== 'number' && typeof value !== 'string') return null;
+    if (typeof value === 'string' && value.trim() === '') return null;
+    const parsedValue = Number(value);
+    return Number.isFinite(parsedValue) && parsedValue >= -180 && parsedValue <= 180
+        ? parsedValue
+        : null;
+}
+
 // Create point (normal user and above)
 router.post('/', requireRole('normal', 'advanced', 'admin'), requireMutableViewMode, async (req, res) => {
     try {
@@ -1104,6 +1118,12 @@ router.post('/', requireRole('normal', 'advanced', 'admin'), requireMutableViewM
             return res.status(400).json({ error: 'Missing required point fields' });
         }
 
+        const parsedLng = parseCoordinateWithinAllowedRange(lng);
+        const parsedLat = parseCoordinateWithinAllowedRange(lat);
+        if (parsedLng === null || parsedLat === null) {
+            return res.status(400).json({ error: 'Longitude and latitude must be between -180 and 180' });
+        }
+
         if (viewMode === 'construction' && !VALID_COLORS.includes(constructionFields.color)) {
             return res.status(400).json({ error: 'Invalid point progress color' });
         }
@@ -1116,8 +1136,8 @@ router.post('/', requireRole('normal', 'advanced', 'admin'), requireMutableViewM
             name,
             color: constructionFields.color,
             urgency: constructionFields.urgency,
-            lng: parseFloat(lng),
-            lat: parseFloat(lat),
+            lng: parsedLng,
+            lat: parsedLat,
             reporter: req.body.reporter || '',
             remark: req.body.remark || '',
             region: resolvePointRegionForRequest(req, req.body.region),
@@ -1132,8 +1152,8 @@ router.post('/', requireRole('normal', 'advanced', 'admin'), requireMutableViewM
         await addLog(LOG_TYPES.POINT_CREATE, req.user.id, req.user.username, {
             ip: req.ip,
             point_name: name,
-            lng: parseFloat(lng),
-            lat: parseFloat(lat),
+            lng: parsedLng,
+            lat: parsedLat,
             color: constructionFields.color,
             urgency: constructionFields.urgency,
             reporter: req.body.reporter,
@@ -1710,7 +1730,8 @@ router.post('/:id/images', requireRole('normal', 'advanced', 'admin'), requireMu
         if (req.file && fs.existsSync(req.file.path)) {
             fs.unlinkSync(req.file.path);
         }
-        res.status(500).json({ error: err.message || 'Internal server error' });
+        // 不泄露内部错误详情，防止信息泄露
+        res.status(500).json({ error: '文件上传失败，请重试' });
     }
 });
 

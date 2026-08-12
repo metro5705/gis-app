@@ -6,9 +6,11 @@ const path = require('node:path');
 const projectRoot = path.join(__dirname, '..');
 const read = (...segments) => fs.readFileSync(path.join(projectRoot, ...segments), 'utf8');
 
-test('mobile bootstrap exposes the server-managed Amap configuration', () => {
+test('mobile config routes forward server-managed Amap configuration to the client', () => {
     const route = read('routes', 'system.js');
-    assert.match(route, /amap:\s*publicSettings\.amap/);
+    // 公共 config 与已认证 bootstrap 共用 buildMobileConfig(settings, ...)，
+    // 其中 settings.amap 由注入的 getPublicSettings / getMobileSettings 提供。
+    assert.match(route, /amap:\s*settings\.amap/);
 });
 
 test('Android initializes Amap with the Android key from mobile bootstrap only', () => {

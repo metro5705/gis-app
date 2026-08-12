@@ -9,7 +9,8 @@ import retrofit2.http.*
 
 interface ApiService {
     @GET("api/health") fun health(): Call<HealthResponse>
-    @GET("api/mobile/bootstrap") fun bootstrap(): Call<BootstrapResponse>
+    @GET("api/mobile/config") fun config(): Call<BootstrapResponse>
+    @GET("api/mobile/bootstrap") fun bootstrap(@Header("Authorization") authorization: String): Call<BootstrapResponse>
     @GET("api/mobile/android-update") fun androidUpdate(): Call<AndroidUpdateInfo>
 
     @POST("api/auth/login") fun login(

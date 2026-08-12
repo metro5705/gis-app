@@ -23,7 +23,29 @@ class ApiRepositoryTest {
         }
     }
 
-    @Test fun bootstrapReadsAmapAndroidKeyFromServer() {
+    @Test fun publicConfigEndpointDoesNotRequireAuth() {
+        // GET /api/mobile/config 是公开端点，客户端首次启动即可调用，无需携带 token。
+        MockWebServer().use { server ->
+            server.enqueue(
+                MockResponse()
+                    .setBody(
+                        """{"service":"gis-point-app","version":"1.0.0","api_version":1,"server_time":"2026-07-17T00:00:00.000Z","settings":{"amap":{"key":"web-key","security_code":"security-code"}}}"""
+                    )
+                    .setHeader("Content-Type", "application/json")
+            )
+            server.start()
+
+            val response = ApiRepository(server.url("/").toString()).config()
+
+            val request = server.takeRequest()
+            assertEquals("/api/mobile/config", request.path)
+            assertEquals(null, request.getHeader("Authorization"))
+            assertEquals("", response.settings.amap.androidKey)
+        }
+    }
+
+    @Test fun authenticatedBootstrapExposesAndroidKeyWithBearerToken() {
+        // GET /api/mobile/bootstrap 需要 Authorization 头，且返回的 settings.amap 中包含 android_key。
         MockWebServer().use { server ->
             server.enqueue(
                 MockResponse()
@@ -34,10 +56,12 @@ class ApiRepositoryTest {
             )
             server.start()
 
-            val response = ApiRepository(server.url("/").toString()).bootstrap()
+            val response = ApiRepository(server.url("/").toString()).bootstrap("token")
 
+            val request = server.takeRequest()
+            assertEquals("/api/mobile/bootstrap", request.path)
+            assertEquals("Bearer token", request.getHeader("Authorization"))
             assertEquals("android-key-from-server", response.settings.amap.androidKey)
-            assertEquals("/api/mobile/bootstrap", server.takeRequest().path)
         }
     }
 

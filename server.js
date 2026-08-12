@@ -9,7 +9,7 @@ const { MAX_VIDEO_SIZE_MB } = require('./lib/mobile-config');
 
 loadAmapConfigIntoProcess();
 
-const { authenticate } = require('./middleware/auth');
+const { authenticate, requireStaticAuth } = require('./middleware/auth');
 const { getLoginAttemptKey } = require('./lib/login-rate-limit');
 const authRoutes = require('./routes/auth');
 const userRoutes = require('./routes/users');
@@ -86,7 +86,16 @@ app.use(compression());
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
-// Static files with 1 day cache
+// ---- 受保护的静态资源：/uploads（用户上传的图片/视频，需登录才能访问）----
+// 必须在公开的 express.static(public) 之前注册，否则会被后者无鉴权地服务。
+// 浏览器 <img>/<video> 标签不会发送 Authorization header，因此通过 HttpOnly cookie 鉴权。
+const UPLOADS_DIR = path.join(__dirname, 'public', 'uploads');
+app.use('/uploads', requireStaticAuth, express.static(UPLOADS_DIR, {
+    maxAge: '1d',
+    etag: true
+}));
+
+// 公开静态资源（html/css/js/assets/downloads 等，无需鉴权）
 app.use(express.static(path.join(__dirname, 'public'), {
     maxAge: '1d', // Cache static assets for 1 day
     etag: true

@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>GIS点位管理系统</title>
   <meta name="description" content="基于高德地图的 GIS 点位管理系统">
-  <link rel="stylesheet" href="css/style.css?v=20260618b">
+  <link rel="stylesheet" href="css/style.css?v=20260731a">
 </head>
 
 <body>
@@ -167,11 +167,11 @@
         </div>
         <div class="form-group">
           <label for="pointLng">经度</label>
-          <input type="number" id="pointLng" step="0.000001" required>
+          <input type="number" id="pointLng" step="0.000001" min="-180" max="180" required>
         </div>
         <div class="form-group">
           <label for="pointLat">纬度</label>
-          <input type="number" id="pointLat" step="0.000001" required>
+          <input type="number" id="pointLat" step="0.000001" min="-180" max="180" required>
           <div class="coordinate-conversion-option" id="gcjConversionGroup">
             <label class="checkbox-label" for="convertGcjToWgs">
               <input type="checkbox" id="convertGcjToWgs">
@@ -193,7 +193,10 @@
           <div class="existing-media-preview" id="existingBeforeMediaPreview"></div>
           <div class="image-upload">
             <input type="file" id="pointBeforeMedia" multiple accept="image/*,video/*" style="display: none;">
-            <button type="button" class="upload-btn" id="selectBeforeMediaBtn">选择文件（图片≤20MB，视频≤50MB）</button>
+            <div class="media-upload-actions">
+              <button type="button" class="upload-btn" id="selectBeforeMediaBtn">选择文件（图片≤20MB，视频≤50MB）</button>
+              <button type="button" class="upload-btn clipboard-image-btn" id="pasteBeforeMediaBtn">从剪贴板添加</button>
+            </div>
             <div id="selectedBeforeFilesPreview" class="selected-files-list"></div>
           </div>
         </div>
@@ -203,7 +206,10 @@
           <div class="existing-media-preview" id="existingAfterMediaPreview"></div>
           <div class="image-upload">
             <input type="file" id="pointAfterMedia" multiple accept="image/*,video/*" style="display: none;">
-            <button type="button" class="upload-btn" id="selectAfterMediaBtn">选择文件（图片≤20MB，视频≤50MB）</button>
+            <div class="media-upload-actions">
+              <button type="button" class="upload-btn" id="selectAfterMediaBtn">选择文件（图片≤20MB，视频≤50MB）</button>
+              <button type="button" class="upload-btn clipboard-image-btn" id="pasteAfterMediaBtn">从剪贴板添加</button>
+            </div>
             <div id="selectedAfterFilesPreview" class="selected-files-list"></div>
           </div>
         </div>
@@ -213,7 +219,10 @@
           <div class="existing-media-preview" id="existingAcceptanceMediaPreview"></div>
           <div class="image-upload">
             <input type="file" id="pointAcceptanceMedia" multiple accept="image/*,video/*" style="display: none;">
-            <button type="button" class="upload-btn" id="selectAcceptanceMediaBtn">选择文件（图片≤20MB，视频≤50MB）</button>
+            <div class="media-upload-actions">
+              <button type="button" class="upload-btn" id="selectAcceptanceMediaBtn">选择文件（图片≤20MB，视频≤50MB）</button>
+              <button type="button" class="upload-btn clipboard-image-btn" id="pasteAcceptanceMediaBtn">从剪贴板添加</button>
+            </div>
             <div id="selectedAcceptanceFilesPreview" class="selected-files-list"></div>
           </div>
         </div>
@@ -281,7 +290,10 @@
             <div class="images-grid"></div>
             <div class="image-upload" style="display: none;">
               <input type="file" class="image-input" data-stage="before" multiple accept="image/*,video/*" style="display: none;">
-              <button class="upload-btn upload-image-btn" type="button">上传整改前图片/视频（最多3个）</button>
+              <div class="media-upload-actions">
+                <button class="upload-btn upload-image-btn" type="button">上传整改前图片/视频（最多3个）</button>
+                <button class="upload-btn clipboard-image-btn" type="button">从剪贴板添加</button>
+              </div>
             </div>
           </div>
           <div class="detail-images detail-media-section" data-stage="after">
@@ -289,7 +301,10 @@
             <div class="images-grid"></div>
             <div class="image-upload" style="display: none;">
               <input type="file" class="image-input" data-stage="after" multiple accept="image/*,video/*" style="display: none;">
-              <button class="upload-btn upload-image-btn" type="button">上传整改后图片/视频（最多3个）</button>
+              <div class="media-upload-actions">
+                <button class="upload-btn upload-image-btn" type="button">上传整改后图片/视频（最多3个）</button>
+                <button class="upload-btn clipboard-image-btn" type="button">从剪贴板添加</button>
+              </div>
             </div>
           </div>
           <div class="detail-images detail-media-section acceptance-only" data-stage="acceptance" style="display: none;">
@@ -297,7 +312,10 @@
             <div class="images-grid"></div>
             <div class="image-upload" style="display: none;">
               <input type="file" class="image-input" data-stage="acceptance" multiple accept="image/*,video/*" style="display: none;">
-              <button class="upload-btn upload-image-btn" type="button">上传验收图片/视频（最多9个）</button>
+              <div class="media-upload-actions">
+                <button class="upload-btn upload-image-btn" type="button">上传验收图片/视频（最多9个）</button>
+                <button class="upload-btn clipboard-image-btn" type="button">从剪贴板添加</button>
+              </div>
             </div>
           </div>
           <div class="detail-actions" style="display: none;">
@@ -354,9 +372,9 @@
 
   <script src="js/view-mode.js?v=20260410a"></script>
   <script src="js/acceptance-workload.js?v=20260410a"></script>
-  <script src="js/api.js?v=20260422a"></script>
+  <script src="js/api.js?v=20260812a"></script>
   <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
-  <script src="js/app.js?v=20260618b"></script>
+  <script src="js/app.js?v=20260812a"></script>
 </body>
 
 </html>

@@ -150,6 +150,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 preferences.saveToken(response.token)
                 preferences.acceptPrivacyPolicy()
                 _state.update { it.copy(isLoading = false, token = response.token, user = response.user, destination = RootDestination.Main, isPresentingPasswordChange = response.user.mustChangePassword) }
+                // 登录成功后单独调 bootstrap（需认证）以获取 android_key 等平台密钥
+                refreshBootstrapAfterLogin(response.token)
                 refreshPoints()
             }.onFailure { error ->
                 _state.update { it.copy(isLoading = false, errorMessage = if (error is ApiException && error.statusCode == 401) "用户名或密码错误" else error.localizedMessage) }
@@ -314,7 +316,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val repo = ApiRepository(config.baseUrl)
-                    val bootstrap = runCatching { repo.bootstrap() }.getOrNull() ?: snapshot.bootstrap
+                    // 已登录：调用需认证的 bootstrap 拿完整配置（含 android_key），
+                    // 失败时回退到启动时已拿到的 config/快照配置，避免把网络异常伪装成登录失败。
+                    val fullBootstrap = runCatching { repo.bootstrap(token) }.getOrNull()
+                    val bootstrap = fullBootstrap ?: snapshot.bootstrap
                     val points = repo.points(token, snapshot.mode, snapshot.selectedColors, snapshot.selectedUrgencies)
                     bootstrap to points
                 }
@@ -404,17 +409,19 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 val health = repo.health()
                 require(health.status.equals("ok", ignoreCase = true)) { "服务器健康检查未通过" }
                 require(health.apiVersion == 1) { "服务器 API 版本不受支持（版本 ${health.apiVersion}）" }
-                val bootstrap = repo.bootstrap()
-                require(bootstrap.apiVersion == 1) { "服务器 API 版本不受支持（版本 ${bootstrap.apiVersion}）" }
+                // 公开的 config 接口：客户端首次启动即可获取基础配置，无需登录
+                val config = repo.config()
+                require(config.apiVersion == 1) { "服务器 API 版本不受支持（版本 ${config.apiVersion}）" }
                 val token = preferences.loadToken()
                 val user = if (token.isNullOrBlank()) {
                     null
                 } else {
+                    // 已登录：用 token 获取当前用户（含 mustChangePassword 等）
                     runCatching { repo.currentUser(token).user }.getOrElse { error ->
                         if (error is ApiException && error.statusCode == 401) null else throw error
                     }
                 }
-                Triple(bootstrap, token, user)
+                Triple(config, token, user)
             }
         }
         result.onSuccess { (bootstrap, token, user) ->
@@ -449,6 +456,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // 登录成功后单独调用 bootstrap 获取 android_key（仅已认证用户可获取）
+    private suspend fun refreshBootstrapAfterLogin(token: String) {
+        val config = _state.value.configuration ?: return
+        val result = withContext(Dispatchers.IO) {
+            runCatching { ApiRepository(config.baseUrl).bootstrap(token) }
+        }
+        result.onSuccess { fullBootstrap ->
+            _state.update { it.copy(bootstrap = fullBootstrap) }
+        }
+    }
+
     private suspend fun pointMutation(block: (ApiRepository, String, ViewMode) -> PointDTO): Result<PointDTO> {
         val snapshot = _state.value
         val token = snapshot.token ?: return Result.failure(IllegalStateException("未登录"))
@@ -461,6 +479,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun handleFailure(error: Throwable) {
         viewModelScope.launch {
             if (error is ApiException && error.statusCode == 401) {
+                // 会话过期：清空本地 token，跳回登录页并使用统一的中文提示
+                // （与服务端具体返回的文案解耦，避免不同接口返回的内容差异影响用户体验）
                 preferences.saveToken(null)
                 _state.update {
                     it.copy(
@@ -469,7 +489,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         destination = RootDestination.Login,
                         isLoading = false,
                         hasAcceptedPrivacyPolicy = false,
-                        errorMessage = error.message
+                        errorMessage = "登录已失效，请重新登录"
                     )
                 }
             } else {

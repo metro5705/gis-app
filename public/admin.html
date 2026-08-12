@@ -6,14 +6,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>控制台 - GIS点位管理系统</title>
     <meta name="description" content="GIS点位管理系统管理控制台">
-    <link rel="stylesheet" href="css/style.css?v=20260403b">
-    <link rel="stylesheet" href="css/admin.css?v=20260717a">
+    <link rel="stylesheet" href="css/style.css?v=20260731a">
+    <link rel="stylesheet" href="css/admin.css?v=20260731a">
 </head>
 
 <script>
     // Apply saved theme immediately to prevent flash
     (function () {
-        const savedTheme = localStorage.getItem('theme') || 'dark';
+        const savedTheme = localStorage.getItem('theme') || 'light';
         document.documentElement.setAttribute('data-theme', savedTheme);
     })();
 </script>
@@ -244,6 +244,7 @@
             <div class="panel-header">
                 <h2>回收站</h2>
                 <div class="panel-actions">
+                    <button class="action-btn" id="batchDeleteRecycleBinBtn" disabled>批量永久删除</button>
                     <button class="action-btn" id="refreshRecycleBinBtn">刷新</button>
                 </div>
             </div>
@@ -253,6 +254,7 @@
                     <table class="data-table recycle-table" id="recycleBinTable">
                         <thead>
                             <tr>
+                                <th><input type="checkbox" id="selectAllRecycleBinItems" aria-label="全选回收站项目"></th>
                                 <th>类型</th>
                                 <th>内容</th>
                                 <th>所属点位</th>
@@ -262,7 +264,7 @@
                             </tr>
                         </thead>
                         <tbody id="recycleBinTableBody">
-                            <tr><td colspan="6" class="loading">暂无数据</td></tr>
+                            <tr><td colspan="7" class="loading">暂无数据</td></tr>
                         </tbody>
                     </table>
                 </div>
@@ -494,10 +496,10 @@
 
     <script src="js/view-mode.js?v=20260410a"></script>
     <script src="js/acceptance-workload.js?v=20260410a"></script>
-    <script src="js/api.js?v=20260717a"></script>
-    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <script src="js/api.js?v=20260731a"></script>
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
     <script src="js/settings.js?v=20260618b"></script>
-    <script src="js/admin.js?v=20260717a"></script>
+    <script src="js/admin.js?v=20260811a"></script>
 </body>
 
 </html>

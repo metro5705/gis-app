@@ -29,7 +29,20 @@ function createInjectedRouter(overrides = {}) {
     return createSystemRouter({
         version: '1.0.0-test',
         now: () => new Date(TEST_TIME),
+        // 公开 config 接口使用的设置：不含 android_key
         getPublicSettings: async () => ({
+            amap: {
+                key: AMAP_SENTINEL,
+                security_code: AMAP_SENTINEL
+            },
+            marker_colors: {
+                yellow: { outer: '#F0C830', inner: '#F5DC60' }
+            },
+            marker_rules: [],
+            map_display: { always_show_labels: false }
+        }),
+        // 已认证 bootstrap 接口使用的设置：含 android_key
+        getMobileSettings: async () => ({
             amap: {
                 key: AMAP_SENTINEL,
                 security_code: AMAP_SENTINEL,
@@ -82,9 +95,9 @@ test('GET /api/health returns the public service health contract', async () => {
     });
 });
 
-test('GET /api/mobile/bootstrap returns server-managed Amap configuration', async () => {
+test('GET /api/mobile/config exposes public settings without android_key', async () => {
     await withSystemServer(async baseUrl => {
-        const response = await fetch(`${baseUrl}/api/mobile/bootstrap`);
+        const response = await fetch(`${baseUrl}/api/mobile/config`);
         const body = await response.json();
 
         assert.equal(response.status, 200);
@@ -121,11 +134,11 @@ test('GET /api/mobile/bootstrap returns server-managed Amap configuration', asyn
             acceptance_order: ACCEPTANCE_STATUS_ORDER,
             acceptance_labels: ACCEPTANCE_STATUS_LABELS
         });
+        // 公开 config 接口不包含 android_key，避免泄露到任意未登录访问者
         assert.deepEqual(body.settings, {
             amap: {
                 key: AMAP_SENTINEL,
-                security_code: AMAP_SENTINEL,
-                android_key: AMAP_SENTINEL
+                security_code: AMAP_SENTINEL
             },
             marker_colors: {
                 yellow: { outer: '#F0C830', inner: '#F5DC60' }
@@ -133,6 +146,7 @@ test('GET /api/mobile/bootstrap returns server-managed Amap configuration', asyn
             marker_rules: [],
             map_display: { always_show_labels: false }
         });
+        assert.equal(body.settings.amap.android_key, undefined);
     });
 });
 
@@ -158,7 +172,7 @@ test('GET /api/mobile/android-update returns uncached public APK metadata', asyn
     });
 });
 
-test('GET /api/mobile/bootstrap hides settings errors from public callers', async () => {
+test('GET /api/mobile/config hides settings errors from public callers', async () => {
     const settingsError = new Error('secret settings failure');
     const capturedErrors = [];
     const originalConsoleError = console.error;
@@ -167,7 +181,7 @@ test('GET /api/mobile/bootstrap hides settings errors from public callers', asyn
     console.error = (...args) => capturedErrors.push(args);
     try {
         await withSystemServer(async baseUrl => {
-            const response = await fetch(`${baseUrl}/api/mobile/bootstrap`);
+            const response = await fetch(`${baseUrl}/api/mobile/config`);
             result = {
                 status: response.status,
                 body: await response.json()
@@ -185,6 +199,22 @@ test('GET /api/mobile/bootstrap hides settings errors from public callers', asyn
     assert.deepEqual(result.body, { error: 'Internal server error' });
     assert.equal(JSON.stringify(result.body).includes(settingsError.message), false);
     assert.equal(capturedErrors.length, 1);
-    assert.equal(capturedErrors[0][0], 'Failed to build mobile bootstrap:');
+    assert.equal(capturedErrors[0][0], 'Failed to build mobile config:');
     assert.equal(capturedErrors[0][1], settingsError);
+});
+
+test('GET /api/mobile/bootstrap rejects callers without a valid auth token', async () => {
+    let result;
+    await withSystemServer(async baseUrl => {
+        const response = await fetch(`${baseUrl}/api/mobile/bootstrap`);
+        result = {
+            status: response.status,
+            body: await response.json()
+        };
+    });
+
+    assert.equal(result.status, 401);
+    // requireAuth 中间件统一返回的未登录提示，不泄露内部细节
+    assert.equal(typeof result.body.error, 'string');
+    assert.notEqual(result.body.error, '');
 });

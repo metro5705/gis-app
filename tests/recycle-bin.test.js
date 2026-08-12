@@ -90,6 +90,11 @@ test('recycle bin endpoints are restricted to administrators', async () => {
             uploadsDir
         }, async baseUrl => {
             assert.equal((await fetch(`${baseUrl}/api/recycle-bin`)).status, 403);
+            assert.equal((await fetch(`${baseUrl}/api/recycle-bin/batch`, {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ids: ['item-1'] })
+            })).status, 403);
         });
     } finally {
         fs.rmSync(uploadsDir, { recursive: true, force: true });
@@ -223,6 +228,45 @@ test('permanent deletion keeps a media file that is still referenced', async () 
         });
 
         assert.equal(fs.existsSync(mediaPath), true);
+    } finally {
+        fs.rmSync(uploadsDir, { recursive: true, force: true });
+    }
+});
+
+test('administrator can permanently delete multiple recycle bin items at once', async () => {
+    const stores = createStores();
+    const uploadsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gis-recycle-batch-delete-'));
+    const mediaPath = path.join(uploadsDir, 'shared-batch.jpg');
+    fs.writeFileSync(mediaPath, Buffer.from('shared'));
+
+    try {
+        const firstEntry = await stores.recycleBin.insert(buildMediaRecycleEntry(
+            { _id: 'm1', point_id: 'p1', filename: 'shared-batch.jpg', stage: 'before' },
+            { _id: 'p1', name: '点位一' },
+            ADMIN,
+            DELETED_AT
+        ));
+        const secondEntry = await stores.recycleBin.insert(buildMediaRecycleEntry(
+            { _id: 'm2', point_id: 'p2', filename: 'shared-batch.jpg', stage: 'after' },
+            { _id: 'p2', name: '点位二' },
+            ADMIN,
+            DELETED_AT
+        ));
+
+        await withRecycleServer({ user: ADMIN, stores, uploadsDir }, async baseUrl => {
+            const response = await fetch(`${baseUrl}/api/recycle-bin/batch`, {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ids: [firstEntry._id, secondEntry._id] })
+            });
+            const body = await response.json();
+
+            assert.equal(response.status, 200);
+            assert.equal(body.deleted_count, 2);
+        });
+
+        assert.equal(await stores.recycleBin.count({}), 0);
+        assert.equal(fs.existsSync(mediaPath), false);
     } finally {
         fs.rmSync(uploadsDir, { recursive: true, force: true });
     }

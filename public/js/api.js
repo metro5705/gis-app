@@ -111,7 +111,17 @@ class ApiClient {
         });
     }
 
-    logout() {
+    // 登出：通知服务端使 token 失效（递增 tokenVersion）并清除 auth_token cookie，
+    // 然后清除本地 token。即使服务端调用失败也继续本地登出。
+    async logout() {
+        if (this.token) {
+            try {
+                await this.request('/auth/logout', { method: 'POST' });
+            } catch (err) {
+                // 忽略服务端错误（如网络问题），仍继续本地登出
+                console.warn('Server logout failed, continuing with local logout:', err.message);
+            }
+        }
         this.setToken(null);
     }
 
@@ -304,6 +314,13 @@ class ApiClient {
     async permanentlyDeleteRecycleBinItem(id) {
         return this.request(`/recycle-bin/${encodeURIComponent(id)}`, {
             method: 'DELETE'
+        });
+    }
+
+    async permanentlyDeleteRecycleBinItems(ids) {
+        return this.request('/recycle-bin/batch', {
+            method: 'DELETE',
+            body: JSON.stringify({ ids })
         });
     }
 

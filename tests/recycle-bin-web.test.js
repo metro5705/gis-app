@@ -30,3 +30,17 @@ test('admin recycle bin lists deletion metadata and supports restore or permanen
     assert.match(api, /restoreRecycleBinItem\(id\)/);
     assert.match(api, /permanentlyDeleteRecycleBinItem\(id\)/);
 });
+
+test('admin recycle bin supports selecting items for batch permanent deletion', () => {
+    const html = read('public', 'admin.html');
+    const script = read('public', 'js', 'admin.js');
+    const api = read('public', 'js', 'api.js');
+
+    assert.match(html, /id="selectAllRecycleBinItems"/);
+    assert.match(html, /id="batchDeleteRecycleBinBtn"[^>]*>批量永久删除/);
+    assert.match(script, /class="recycle-select-checkbox"/);
+    assert.match(script, /handleBatchDeleteRecycleBinItems/);
+    assert.match(script, /永久删除选中的 \$\{ids\.length\} 个项目/);
+    assert.match(api, /permanentlyDeleteRecycleBinItems\(ids\)/);
+    assert.match(api, /\/recycle-bin\/batch/);
+});
