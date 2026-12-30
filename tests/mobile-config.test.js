@@ -19,5 +19,5 @@ test('exposes stable mobile capabilities and media limits', () => {
   assert.equal(MOBILE_CAPABILITIES.android_updates, true);
   assert.equal(MAX_IMAGE_SIZE_MB, 20);
   assert.equal(MAX_VIDEO_SIZE_MB, 50);
-  assert.deepEqual(MEDIA_STAGE_LIMITS, { before: 3, after: 3, acceptance: 9 });
+  assert.deepEqual(MEDIA_STAGE_LIMITS, { before: 3, after: 3, acceptance: 9, rectification: 9 });
 });

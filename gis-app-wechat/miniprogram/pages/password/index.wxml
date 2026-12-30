@@ -1,0 +1,14 @@
+<view class="screen-padding">
+  <view class="ios-large">修改密码</view>
+  <view wx:if="{{forced}}" class="group-caption">首次登录须修改密码后才能查看点位。</view>
+  <form bindsubmit="submit" class="password-form">
+    <view class="grouped">
+      <input class="group-line secret" placeholder="当前密码" aria-label="当前密码" password value="{{old}}" data-key="old" bindinput="edit" maxlength="128"/>
+      <input class="group-line secret" placeholder="新密码" aria-label="新密码" password value="{{next}}" data-key="next" bindinput="edit" maxlength="128"/>
+      <input class="group-line secret" placeholder="确认新密码" aria-label="确认新密码" password value="{{repeat}}" data-key="repeat" bindinput="edit" maxlength="128"/>
+    </view>
+    <view wx:if="{{error}}" class="error-box" role="alert">{{error}}</view>
+    <button class="ios-button save" form-type="submit" loading="{{saving}}" disabled="{{saving || saved || !old || !next || !repeat}}">保存</button>
+    <button wx:if="{{forced}}" class="exit muted-text" disabled="{{saving}}" bindtap="exit">返回登录</button>
+  </form>
+</view>

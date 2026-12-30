@@ -2,6 +2,7 @@ const Datastore = require('nedb-promises');
 const bcrypt = require('bcryptjs');
 const path = require('path');
 const crypto = require('crypto');
+const { SUPER_ADMIN_USERNAME, SUPER_ADMIN_ROLE, migrateLegacyAdministrators } = require('../lib/admin-access');
 const {
   DEFAULT_REGION,
   getDefaultUserRegionConfig,
@@ -64,18 +65,18 @@ function generateSecurePassword(length = 16) {
 }
 
 // Initialize admin user
-async function initAdmin() {
-  try {
-    const adminExists = await users.findOne({ username: 'admin' });
-    if (!adminExists) {
+async function initializeAdminAccounts() {
+    await migrateLegacyAdministrators(users, settings);
+    const admin = await users.findOne({ username: SUPER_ADMIN_USERNAME });
+    if (!admin) {
       // Generate random password for security
       const adminPassword = process.env.ADMIN_PASSWORD || generateSecurePassword();
       const hashedPassword = bcrypt.hashSync(adminPassword, 10);
       await users.insert({
-        username: 'admin',
+        username: SUPER_ADMIN_USERNAME,
         password: hashedPassword,
-        role: 'admin',
-        ...getDefaultUserRegionConfig({ username: 'admin' }),
+        role: SUPER_ADMIN_ROLE,
+        ...getDefaultUserRegionConfig({ username: SUPER_ADMIN_USERNAME }),
         created_at: new Date()
       });
       console.log('========================================');
@@ -84,13 +85,14 @@ async function initAdmin() {
       console.log(`  Password: ${adminPassword}`);
       console.log('  ⚠️  CHANGE THIS PASSWORD IMMEDIATELY!');
       console.log('========================================');
+    } else if (admin.role !== SUPER_ADMIN_ROLE) {
+      // An existing built-in account might have been demoted by older versions.
+      // Do not elevate credentials already issued to that demoted session.
+      await users.update({ _id: admin._id }, {
+        $set: { role: SUPER_ADMIN_ROLE, tokenVersion: (admin.tokenVersion || 0) + 1 }
+      });
     }
-  } catch (err) {
-    // Already exists or other error, ignore
-  }
 }
-
-initAdmin();
 
 async function backfillRegionFields() {
   try {
@@ -121,4 +123,4 @@ async function backfillRegionFields() {
 
 backfillRegionFields();
 
-module.exports = { users, points, images, logs, settings, recycleBin };
+module.exports = { users, points, images, logs, settings, recycleBin, initializeAdminAccounts };

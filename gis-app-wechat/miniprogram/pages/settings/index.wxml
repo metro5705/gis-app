@@ -1,0 +1,21 @@
+<view class="screen-padding">
+  <view class="ios-large">设置</view>
+  <view class="section-label">服务器</view>
+  <view class="grouped">
+    <view class="group-line"><text>地址</text><text class="muted-text endpoint-value" selectable>{{server}}</text></view>
+    <button class="group-line group-button link-text" bindtap="check" disabled="{{checking}}">测试连接</button>
+  </view>
+  <view class="group-caption {{failed ? 'danger-text' : ''}}">{{status}}。微信正式版需使用后台登记的 HTTPS 域名。</view>
+  <view wx:if="{{user}}">
+    <view class="section-label">账号</view>
+    <view class="grouped">
+      <view class="group-line"><text>用户名</text><text class="muted-text">{{user.username}}</text></view>
+      <view class="group-line"><text>角色</text><text class="muted-text">{{user.role_name || user.role}}</text></view>
+      <view class="group-line" wx:if="{{user.default_region}}"><text>默认地域</text><text class="muted-text">{{user.default_region}}</text></view>
+      <button class="group-line group-button link-text" bindtap="password">修改密码</button>
+    </view>
+    <view class="section-label">关于</view>
+    <view class="grouped"><view class="group-line"><text>隐患管理</text><text class="muted-text">微信小程序 · 1.0.0</text></view></view>
+    <view class="grouped logout"><button class="group-line group-button danger-text" bindtap="signOut">退出登录</button></view>
+  </view>
+</view>

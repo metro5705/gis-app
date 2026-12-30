@@ -42,12 +42,18 @@ test('Express resolves the forwarded client address through local Nginx', async 
     });
 });
 
-test('audit log calls include the proxy-resolved request IP', () => {
+test('only the login audit log records the proxy-resolved request IP', () => {
     const authSource = fs.readFileSync(path.join(projectRoot, 'routes', 'auth.js'), 'utf8');
     const pointSource = fs.readFileSync(path.join(projectRoot, 'routes', 'points.js'), 'utf8');
     const settingsSource = fs.readFileSync(path.join(projectRoot, 'routes', 'settings.js'), 'utf8');
 
+    // 仅登录操作记录 IP，其它操作不记录 IP
     assert.equal((authSource.match(/ip:\s*req\.ip/g) || []).length, 1);
-    assert.equal((pointSource.match(/ip:\s*req\.ip/g) || []).length, 8);
-    assert.equal((settingsSource.match(/ip:\s*req\.ip/g) || []).length, 4);
+    assert.equal((pointSource.match(/ip:\s*req\.ip/g) || []).length, 0);
+    assert.equal((settingsSource.match(/ip:\s*req\.ip/g) || []).length, 0);
+
+    // 登录操作额外记录操作系统与浏览器版本
+    assert.match(authSource, /parseUserAgent\(req\.headers\['user-agent'\]\)/);
+    assert.match(authSource, /os:\s*uaInfo\.os/);
+    assert.match(authSource, /browser:\s*uaInfo\.browser/);
 });

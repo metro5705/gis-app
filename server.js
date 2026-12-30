@@ -13,14 +13,19 @@ const { authenticate, requireStaticAuth } = require('./middleware/auth');
 const { getLoginAttemptKey } = require('./lib/login-rate-limit');
 const authRoutes = require('./routes/auth');
 const userRoutes = require('./routes/users');
+const roleRoutes = require('./routes/roles');
+const regionRoutes = require('./routes/regions');
 const pointRoutes = require('./routes/points');
 const logRoutes = require('./routes/logs');
 const settingsRoutes = require('./routes/settings');
 const systemRoutes = require('./routes/system');
 const recycleBinRoutes = require('./routes/recycle-bin');
+const { backfillPointSerialIds } = require('./lib/point-serial-service');
+const { initializeAdminAccounts } = require('./db/database');
 
 const app = express();
-const PORT = process.env.PORT || 3000;
+const PORT = Number(process.env.PORT || 3000);
+const HOST = process.env.HOST || '0.0.0.0';
 // Matches multer's fileSize cap (the video upload limit), so the size-limit message is accurate.
 const MAX_MEDIA_SIZE_MB = MAX_VIDEO_SIZE_MB;
 
@@ -78,6 +83,7 @@ const loginLimiter = rateLimit({
 
 app.use('/api', generalLimiter);
 app.use('/api/auth/login', loginLimiter);
+app.use('/mobile-dashboard', generalLimiter);
 
 // Enable Gzip compression (quick win for performance)
 app.use(compression());
@@ -95,10 +101,19 @@ app.use('/uploads', requireStaticAuth, express.static(UPLOADS_DIR, {
     etag: true
 }));
 
+// Read-only WebView entry; do not allow dashboard cookies on other API routes.
+app.use('/mobile-dashboard', require('./routes/mobile-dashboard'));
+
 // 公开静态资源（html/css/js/assets/downloads 等，无需鉴权）
 app.use(express.static(path.join(__dirname, 'public'), {
     maxAge: '1d', // Cache static assets for 1 day
-    etag: true
+    etag: true,
+    setHeaders: (res, filePath) => {
+        // HTML 不缓存：确保页面结构/依赖引用更新后立即生效（JS/CSS 仍靠版本号查询参数刷新）
+        if (filePath.endsWith('.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+        }
+    }
 }));
 
 // Auth middleware (sets req.user if valid token)
@@ -108,10 +123,13 @@ app.use(authenticate);
 app.use('/api', systemRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
+app.use('/api/roles', roleRoutes);
+app.use('/api/regions', regionRoutes);
 app.use('/api/points', pointRoutes);
 app.use('/api/logs', logRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/recycle-bin', recycleBinRoutes);
+app.use('/api/watermarks', require('./routes/watermarks')());
 
 // Error handling (including multer errors)
 app.use((err, req, res, next) => {
@@ -131,6 +149,16 @@ app.use((err, req, res, next) => {
 });
 
 // Start server
-app.listen(PORT, () => {
-    console.log(`GIS Point App running at http://localhost:${PORT}`);
+regionRoutes.initializeRegions().then(initializeAdminAccounts).then(() => {
+    app.listen(PORT, HOST, () => {
+        console.log(`GIS Point App running at http://${HOST}:${PORT}`);
+
+        // 启动后为存量点位（含回收站中已删除的点位）补齐不可重复的 14 位点位ID
+        backfillPointSerialIds().catch(err => {
+            console.error('Failed to backfill point serial ids:', err);
+        });
+    });
+}).catch(err => {
+    console.error('Failed to initialize GIS:', err);
+    process.exitCode = 1;
 });

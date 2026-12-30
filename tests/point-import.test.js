@@ -51,7 +51,22 @@ test('buildAcceptanceImportFields returns status and workload together', () => {
         acceptance_status: 'rectification_required',
         acceptance_workload: {
             [first.key]: 1.25
-        }
+        },
+        batch: '',
+        acceptance_issue: ''
+    });
+});
+
+test('buildAcceptanceImportFields reads batch and acceptance issue columns', () => {
+    assert.deepEqual(buildAcceptanceImportFields({
+        进度: '验收需整改',
+        批次: '一期',
+        验收问题: '杆路倾斜需整改'
+    }), {
+        acceptance_status: 'rectification_required',
+        acceptance_workload: {},
+        batch: '一期',
+        acceptance_issue: '杆路倾斜需整改'
     });
 });
 

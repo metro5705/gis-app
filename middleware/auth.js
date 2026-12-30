@@ -1,7 +1,10 @@
 const jwt = require('jsonwebtoken');
+const { detectPlatform } = require('../lib/mobile-login-versions');
 const { users } = require('../db/database');
 const { normalizeUserRegionConfig } = require('../lib/region-access');
 const { shouldRequirePasswordChange } = require('../lib/password-policy');
+const { resolveUserRole, getRequiredTierLevel, tierSatisfies } = require('../lib/role-permissions');
+const { isSuperAdmin, effectiveRole, canManageOperations } = require('../lib/admin-access');
 
 // JWT_SECRET must be set via environment variable in production
 if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
@@ -52,10 +55,21 @@ function extractTokenFromCookie(req) {
 }
 
 // 验证 token 并返回用户信息（复用逻辑）
-async function verifyTokenAndLoadUser(token) {
+async function verifyTokenAndLoadUser(token, headers = {}, resource = false) {
     if (!token) return null;
     try {
         const decoded = jwt.verify(token, JWT_SECRET);
+        // WebView and image loaders may omit app headers. They still verify this
+        // same JWT, including its absolute expiry and per-user revocation.
+        const platform = detectPlatform(headers);
+        const version = (headers['x-client-version'] || '').trim();
+        if (decoded.mobile) {
+            if ((!resource || headers['x-client-platform'] || version) &&
+                ((platform && platform !== decoded.mobile.platform) || version !== decoded.mobile.version)) return null;
+        } else if (platform && (!resource || headers['x-client-platform'] || version)) {
+            // 旧版签发的原生凭证没有版本绑定，原生请求必须重新登录。
+            return null;
+        }
         const user = await users.findOne({ _id: decoded.userId });
         // Reject tokens whose version is stale (e.g. after logout invalidated them).
         // Missing tokenVersion on either side defaults to 0, so pre-existing tokens stay valid.
@@ -64,10 +78,18 @@ async function verifyTokenAndLoadUser(token) {
         }
         if (!user) return null;
         const regionConfig = normalizeUserRegionConfig(user);
+        // 角色权限（动态、可配置）：随 req.user 一起下发，GET /api/auth/me 直接返回。
+        // 未知角色返回空权限（fail closed），不会回退到普通用户权限。
+        const rolePolicy = await resolveUserRole(user);
         return {
             id: user._id,
             username: user.username,
-            role: user.role,
+            role: effectiveRole(user),
+            role_name: rolePolicy.name,
+            tier: rolePolicy.tier,
+            is_admin: isSuperAdmin(user),
+            can_manage_operations: canManageOperations(user),
+            permissions: rolePolicy.permissions,
             regions: regionConfig.regions,
             default_region: regionConfig.default_region,
             must_change_password: shouldRequirePasswordChange(user)
@@ -86,7 +108,7 @@ const authenticate = async (req, res, next) => {
         return next();
     }
 
-    req.user = await verifyTokenAndLoadUser(token);
+    req.user = await verifyTokenAndLoadUser(token, req.headers);
     next();
 };
 
@@ -104,7 +126,7 @@ const requireAuth = (req, res, next) => {
 const requireStaticAuth = async (req, res, next) => {
     // 优先 Authorization header（支持 curl/API 客户端），其次 cookie（支持浏览器 img 标签）
     const token = extractTokenFromHeader(req) || extractTokenFromCookie(req);
-    const user = await verifyTokenAndLoadUser(token);
+    const user = await verifyTokenAndLoadUser(token, req.headers, true);
     if (!user) {
         return res.status(401).json({ error: '请先登录后访问' });
     }
@@ -112,28 +134,43 @@ const requireStaticAuth = async (req, res, next) => {
     next();
 };
 
-// Require specific role
-const requireRole = (...roles) => {
+function requirePrivilege(check) {
     return (req, res, next) => {
+        if (!req.user) return requireAuth(req, res, next);
+        if (!check(req.user)) return res.status(403).json({ error: '权限不足' });
+        next();
+    };
+}
+
+const requireSuperAdmin = requirePrivilege(isSuperAdmin);
+const requireOperationsAdmin = requirePrivilege(canManageOperations);
+
+// Require a point/route tier, not authority over system settings.
+// 角色级别（tier）来自可配置角色定义：normal(1) < advanced(2) < admin(3)。
+// requireRole() 取参数中最低级别作为门槛，因此 requireRole('normal','advanced','admin')
+// 等价于“普通及以上”，requireRole('advanced','admin') 等价于“高级及以上”。
+const requireRole = (...roles) => {
+    if (getRequiredTierLevel(roles) === 3) return requireSuperAdmin;
+    return async (req, res, next) => {
         if (!req.user) {
             return res.status(401).json({ error: '请先登录' });
         }
 
-        // Admin has all permissions
-        if (req.user.role === 'admin') {
-            return next();
-        }
-
-        // Advanced user has normal user permissions too
-        if (req.user.role === 'advanced' && roles.includes('normal')) {
-            return next();
-        }
-
-        if (!roles.includes(req.user.role)) {
+        try {
+            const userTier = req.user.tier !== undefined
+                ? req.user.tier
+                : (await resolveUserRole(req.user)).tier;
+            if (tierSatisfies(roles, userTier)) {
+                return next();
+            }
             return res.status(403).json({ error: '权限不足' });
+        } catch (err) {
+            return res.status(500).json({ error: '服务器错误' });
         }
-        next();
     };
 };
 
-module.exports = { authenticate, requireAuth, requireRole, requireStaticAuth, JWT_SECRET, AUTH_COOKIE_NAME };
+module.exports = { authenticate, requireAuth, requireRole, requireSuperAdmin, requireOperationsAdmin, requireStaticAuth, JWT_SECRET, AUTH_COOKIE_NAME };
+module.exports.extractTokenFromHeader = extractTokenFromHeader;
+module.exports.parseCookies = parseCookies;
+module.exports.verifyTokenAndLoadUser = verifyTokenAndLoadUser;

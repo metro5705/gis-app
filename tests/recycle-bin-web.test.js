@@ -26,9 +26,21 @@ test('admin recycle bin lists deletion metadata and supports restore or permanen
     assert.match(script, /recycle-restore-btn/);
     assert.match(script, /recycle-delete-btn/);
     assert.match(script, /永久删除后无法恢复/);
-    assert.match(api, /getRecycleBinItems\(\)/);
+    assert.match(api, /getRecycleBinItems\(/);
     assert.match(api, /restoreRecycleBinItem\(id\)/);
     assert.match(api, /permanentlyDeleteRecycleBinItem\(id\)/);
+});
+
+test('admin recycle bin search filters by name, deleter and filename', () => {
+    const api = read('public', 'js', 'api.js');
+    const admin = read('public', 'js', 'admin.js');
+    const html = read('public', 'admin.html');
+
+    assert.match(api, /getRecycleBinItems\(search = ''\)/);
+    assert.match(api, /params\.set\('q', search\)/);
+    assert.match(admin, /recycleBinSearchInput/);
+    assert.match(html, /id="recycleBinSearchInput"/);
+    assert.match(html, /搜索点位名称\/删除人\/文件名/);
 });
 
 test('admin recycle bin supports selecting items for batch permanent deletion', () => {

@@ -5,11 +5,15 @@ const fs = require('fs');
 const crypto = require('crypto');
 const http = require('http');
 const https = require('https');
-const Jimp = require('jimp');
-const jsQR = require('jsqr');
+const { MAX_OCR_BYTES, WatermarkOCRError, recognizeWatermarkPhoto, watermarkReply } = require('../lib/watermark-ocr');
 const { points, images, users, logs, recycleBin } = require('../db/database');
-const { requireAuth, requireRole } = require('../middleware/auth');
-const { addLog, LOG_TYPES } = require('./logs');
+const { isDeepStrictEqual } = require('node:util');
+const { UUID } = require('../lib/watermark-input');
+const { requireAuth, requireRole, requireSuperAdmin, requireOperationsAdmin } = require('../middleware/auth');
+const { addLog, addSettingsLog, LOG_TYPES, summarizeLogRegions } = require('./logs');
+const { getTagConfig, saveTagConfig, getTagIndex, pointTags, selectionError } = require('../lib/point-tags');
+const { canManageOperations } = require('../lib/admin-access');
+const { scopeConsoleRegions, matchesConsoleRegion } = require('../lib/console-region-scope');
 const { normalizeViewMode } = require('../lib/acceptance-mode');
 const {
     ACCEPTANCE_STATUS_ORDER,
@@ -28,11 +32,15 @@ const {
     normalizeAcceptanceWorkload,
     buildAcceptanceWorkloadExportColumns
 } = require('../lib/acceptance-workload');
+const { normalizeConstructionMaterials, buildConstructionMaterialsExportColumns } = require('../lib/construction-materials');
+const { getWorkloadPrices, calculateConstructionFee } = require('../lib/acceptance-workload-prices');
 const {
     buildPointCreateModeFields,
     buildPointUpdateModeFields,
     getPointVisibilityQuery,
-    getPointConstructionFallbackFields
+    getPointConstructionFallbackFields,
+    normalizeBatch,
+    normalizeAcceptanceIssue
 } = require('../lib/point-mode-record');
 const { buildAcceptanceImportFields } = require('../lib/point-import');
 const {
@@ -51,29 +59,116 @@ const {
 } = require('../lib/mobile-config');
 const { canMutateViewMode } = require('../lib/view-mode-permissions');
 const {
+    checkPointWrite,
+    checkMediaStage,
+    checkPointDelete,
+    checkModeRead,
+    checkModeWrite
+} = require('../lib/role-permissions');
+const {
     buildPointRecycleEntry,
     buildMediaRecycleEntry
 } = require('../lib/recycle-bin');
+const { loadStatusChangeArchive } = require('../lib/status-change-archive');
+const { allocatePointSerialId } = require('../lib/point-serial-service');
 
 const router = express.Router();
 
+const MEDIA_UPLOAD_DIR = path.join(__dirname, '../public/uploads');
 const MAX_IMAGE_SIZE_BYTES = MAX_IMAGE_SIZE_MB * 1024 * 1024;
 const MAX_VIDEO_SIZE_BYTES = MAX_VIDEO_SIZE_MB * 1024 * 1024;
-const MEDIA_STAGES = new Set(['before', 'after', 'acceptance']);
+const MEDIA_STAGES = new Set(['before', 'after', 'acceptance', 'rectification']);
+const INVALID_CONSTRUCTION_MATERIALS = '施工材料格式不正确，请填写非负数量（0 到 9999.999）；光缆和钢绞线最多三位小数，其他材料为整数';
+// 内置角色的历史默认权限由 role-permissions 中的初始配置保留。
 const MEDIA_STAGE_DISPLAY_LABELS = {
     before: '整改前图片/视频',
     after: '整改后图片/视频',
-    acceptance: '验收图片/视频'
+    acceptance: '验收图片/视频',
+    rectification: '遗留问题整改'
 };
 const MEDIA_STAGE_LABELS = {
     before: '整改前图片/视频',
     after: '整改后图片/视频',
-    acceptance: '验收图片/视频'
+    acceptance: '验收图片/视频',
+    rectification: '遗留问题整改'
 };
 
 function normalizeMediaStage(value, fallback = 'before') {
     const text = String(value || '').trim().toLowerCase();
     return MEDIA_STAGES.has(text) ? text : fallback;
+}
+
+const POINT_REQUIREMENTS = {
+    before: '请在「整改前图片/视频」上传至少一个文件',
+    after: '请在「整改后图片/视频」上传至少一个文件',
+    after_photo: '请在「整改后图片/视频」上传至少一张照片，视频不计入',
+    acceptance: '请在「验收图片/视频」上传至少一个文件',
+    acceptance_workload: '请至少填写一项验收工作量'
+};
+
+function canForcePointRequirements(req) {
+    return canManageOperations(req.user) && req.body.force_requirements === true;
+}
+
+function sendPointRequirements(req, res, missing, prefix = '') {
+    return res.status(422).json({
+        error: `${prefix}${missing.map(key => POINT_REQUIREMENTS[key]).join('；')}`,
+        code: 'POINT_REQUIREMENTS_UNMET',
+        can_override: canManageOperations(req.user),
+        missing
+    });
+}
+
+async function hasUploadedPhotoHeader(filePath, ext) {
+    const file = await fs.promises.open(filePath, 'r');
+    try {
+        const header = Buffer.alloc(12);
+        if ((await file.read(header, 0, header.length, 0)).bytesRead !== header.length) return false;
+        if (ext === 'jpg' || ext === 'jpeg') return header.subarray(0, 3).toString('hex') === 'ffd8ff';
+        if (ext === 'png') return header.subarray(0, 8).toString('hex') === '89504e470d0a1a0a';
+        if (ext === 'gif') return ['GIF87a', 'GIF89a'].includes(header.toString('latin1', 0, 6));
+        return ext === 'webp' && header.toString('latin1', 0, 4) === 'RIFF'
+            && header.toString('latin1', 8, 12) === 'WEBP';
+    } finally {
+        await file.close();
+    }
+}
+
+async function hasPointStageMedia(pointId, stage, pendingDeletes, { photoOnly = false } = {}) {
+    const files = await images.find({ point_id: pointId, stage });
+    for (const { _id, filename } of files) {
+        if (pendingDeletes?.has(_id)) continue;
+        if (typeof filename !== 'string' || !filename || path.basename(filename) !== filename) continue;
+        const ext = path.extname(filename).slice(1).toLowerCase();
+        if (photoOnly && !ALLOWED_IMAGE_EXTENSIONS.has(ext)) continue;
+        try {
+            const filePath = path.join(MEDIA_UPLOAD_DIR, filename);
+            const stat = await fs.promises.stat(filePath);
+            if (stat.isFile() && stat.size > 0 && (!photoOnly || await hasUploadedPhotoHeader(filePath, ext))) return true;
+        } catch (err) {
+            if (err.code !== 'ENOENT') throw err;
+        }
+    }
+    return false;
+}
+
+async function getProgressRequirements(point, updates, pendingDeletes) {
+    const missing = [];
+    // 校验实际变更的进度字段，不能通过切换显示模式跳过要求。
+    if (['green', 'yellow'].includes(updates.color)
+        && updates.color !== normalizeColorValue(point.color, '')) {
+        const photoOnly = updates.color === 'yellow';
+        if (!(await hasPointStageMedia(point._id, 'after', pendingDeletes, { photoOnly }))) {
+            missing.push(photoOnly ? 'after_photo' : 'after');
+        }
+    }
+    if (['accepted', 'rectification_required'].includes(updates.acceptance_status)
+        && updates.acceptance_status !== point.acceptance_status) {
+        if (!(await hasPointStageMedia(point._id, 'acceptance', pendingDeletes))) missing.push('acceptance');
+        const workload = updates.acceptance_workload ?? point.acceptance_workload;
+        if (!Object.keys(workload || {}).length) missing.push('acceptance_workload');
+    }
+    return missing;
 }
 
 
@@ -83,11 +178,59 @@ function getRequestedViewMode(req) {
     );
 }
 
-function requireMutableViewMode(req, res, next) {
-    if (!canMutateViewMode(req.user, getRequestedViewMode(req))) {
-        return res.status(403).json({ error: '验收模式仅管理员可以修改' });
+async function requireMutableViewMode(req, res, next) {
+    const viewMode = getRequestedViewMode(req);
+    // 管理员始终可写；其它角色按可配置权限判断该模式下是否有任何点位写权限。
+    if (canMutateViewMode(req.user, viewMode)) {
+        return next();
     }
-    next();
+    try {
+        if (await checkModeWrite({ user: req.user, mode: viewMode })) {
+            return next();
+        }
+    } catch (err) {
+        await discardCreateMedia(req.files || []);
+        return res.status(500).json({ error: 'Internal server error' });
+    }
+    await discardCreateMedia(req.files || []);
+    return res.status(403).json({ error: '验收模式仅管理员可以修改' });
+}
+
+function cleanupUploadedFile(req) {
+    // 权限拒绝时清理 multer 已落盘的临时文件，避免留下孤儿文件
+    if (req.file && req.file.path && fs.existsSync(req.file.path)) {
+        fs.unlinkSync(req.file.path);
+    }
+}
+
+function sendPolicyDenial(res, denial) {
+    return res.status(403).json({
+        error: (denial && denial.error) || '权限不足',
+        code: (denial && denial.code) || 'ROLE_DENIED',
+        ...(denial && Array.isArray(denial.denied_fields) ? { denied_fields: denial.denied_fields } : {})
+    });
+}
+
+// multer 之后才可读取 stage。上传权限以当前角色配置为准，拒绝时清理临时文件。
+async function requireMediaMutationPermission(req, res, next) {
+    const viewMode = getRequestedViewMode(req);
+    const stage = normalizeMediaStage((req.body && req.body.stage) || req.query.stage);
+    try {
+        const stagePolicy = await checkMediaStage({
+            user: req.user,
+            mode: viewMode,
+            action: 'upload_media',
+            stage
+        });
+        if (stagePolicy.allowed) {
+            return next();
+        }
+        cleanupUploadedFile(req);
+        return sendPolicyDenial(res, { ...stagePolicy, code: 'ROLE_MEDIA_DENIED' });
+    } catch (err) {
+        cleanupUploadedFile(req);
+        return res.status(500).json({ error: 'Internal server error' });
+    }
 }
 
 function normalizeAcceptanceStatusFilter(value) {
@@ -124,7 +267,10 @@ function normalizePointRecord(point) {
         visible_in_acceptance: point.visible_in_acceptance ?? modeDefaults.visible_in_acceptance,
         visible_in_construction: point.visible_in_construction ?? modeDefaults.visible_in_construction,
         region: normalizePointRegion(point.region),
-        acceptance_workload: normalizeAcceptanceWorkload(point.acceptance_workload || {})
+        acceptance_workload: normalizeAcceptanceWorkload(point.acceptance_workload || {}),
+        construction_materials: point.construction_materials ?? {},
+        batch: normalizeBatch(point.batch),
+        acceptance_issue: normalizeAcceptanceIssue(point.acceptance_issue)
     };
 }
 
@@ -141,12 +287,22 @@ function isPointAccessibleToUser(point, user) {
     return canUserAccessPointRegion(user, point && point.region);
 }
 
+function matchesPointReadScope(point, req) {
+    // Map/native clients keep their existing multi-region grants.
+    return req.consoleRegions === undefined
+        ? isPointAccessibleToUser(point, req.user)
+        : matchesConsoleRegion(req.consoleRegions, point.region);
+}
+
 function filterPointsByUserRegion(pointList, user) {
     return (pointList || []).filter(point => isPointAccessibleToUser(point, user));
 }
 
 function resolvePointRegionForRequest(req, requestedRegion) {
-    if (req.user && req.user.role === 'admin' && requestedRegion !== undefined) {
+    const createFields = req.user && req.user.permissions
+        && req.user.permissions[getRequestedViewMode(req)]?.create?.fields;
+    if (requestedRegion !== undefined && req.user
+        && (req.user.role === 'admin' || (Array.isArray(createFields) && createFields.includes('region')))) {
         return normalizePointRegion(requestedRegion);
     }
     return getRequestRegionConfig(req.user).default_region;
@@ -182,6 +338,28 @@ function hasValidDate(value) {
 function normalizeCompletedAtValue(value) {
     if (!hasValidDate(value)) return null;
     return value instanceof Date ? value : new Date(value);
+}
+
+function toTimestamp(value) {
+    if (!hasValidDate(value)) return null;
+    return (value instanceof Date ? value : new Date(value)).getTime();
+}
+
+// 状态修改时间：优先取记录值，缺失时回退到创建时间（视为创建时即当前状态）
+function normalizeStatusChangedAt(value, fallbackCreatedAt) {
+    return normalizeCompletedAtValue(value)
+        || normalizeCompletedAtValue(fallbackCreatedAt)
+        || null;
+}
+
+function getConstructionExportStatusTime(point) {
+    // Same category clocks as getDashboardDetailConfig('color') in admin.js.
+    const color = normalizeColorValue(point.color);
+    if (color === 'green') return normalizeCompletedAtValue(point.completed_at);
+    if (['yellow', 'temporary', 'red'].includes(color)) {
+        return normalizeStatusChangedAt(point.status_changed_at, point.created_at);
+    }
+    return normalizeCompletedAtValue(point.created_at);
 }
 
 async function hydratePointCompletionDates(pointList) {
@@ -230,6 +408,225 @@ async function hydratePointCompletionDates(pointList) {
     return list;
 }
 
+// 为缺失"状态修改时间"的点位从历史日志回填：
+// - status_changed_at：最近一次 color 变更为当前值的时间（已完工优先用完工时间）
+// - acceptance_changed_at：最近一次 acceptance_status 变更为当前值的时间
+// - urgency_changed_at：最近一次派单变更为当前值的时间；无法确认则留空
+// 进度和验收时间查不到则回退创建时间（视为创建时即当前状态）。
+// 首次运行还会校准"值等于创建时间"的旧数据（进程内标记避免重复全量计算）。
+let statusChangedHydrationSettled = false;
+
+async function hydratePointStatusChangedDates(pointList, { persist = true } = {}) {
+    const list = Array.isArray(pointList) ? pointList : [];
+    const needsCalibration = (value, createdAt) => {
+        if (!hasValidDate(value)) {
+            return true;
+        }
+        return !statusChangedHydrationSettled && toTimestamp(value) === toTimestamp(createdAt);
+    };
+    // 补齐缺失的"进度修改者"
+    const needsOperator = point => !String((point && point.status_changed_by) || '').trim();
+    // 补齐缺失的"验收状态修改者"
+    const needsAcceptanceOperator = point => !String((point && point.acceptance_changed_by) || '').trim();
+    const pendingColor = list.filter(point =>
+        needsCalibration(point && point.status_changed_at, point && point.created_at) || needsOperator(point));
+    const pendingAcceptance = list.filter(point =>
+        needsCalibration(point && point.acceptance_changed_at, point && point.created_at) || needsAcceptanceOperator(point));
+    const pendingUrgency = list.filter(point => point.urgency_changed_at === undefined);
+
+    if (!pendingColor.length && !pendingAcceptance.length && !pendingUrgency.length) {
+        if (persist) statusChangedHydrationSettled = true;
+        return list;
+    }
+
+    const targetColorById = new Map(
+        pendingColor.map(point => [String(point._id), String(point.color || '').trim().toLowerCase()])
+    );
+    const targetAcceptanceById = new Map(
+        pendingAcceptance.map(point => [String(point._id), normalizeAcceptanceStatus(point.acceptance_status)])
+    );
+    const targetUrgencyById = new Map(
+        pendingUrgency.map(point => [String(point._id), resolveUrgencyForColor(point.color, point.urgency)])
+    );
+    const colorChangedAt = new Map();
+    const colorChangedBy = new Map();
+    const acceptanceChangedAt = new Map();
+    const acceptanceChangedBy = new Map();
+    const urgencyHistory = new Map();
+
+    const recordUrgency = (pointId, change, createdAt, username) => {
+        if (!change || !targetUrgencyById.has(pointId)) return;
+        const from = normalizeUrgencyValue(change.from, '');
+        const to = normalizeUrgencyValue(change.to, '');
+        if (!from || from === to || to !== targetUrgencyById.get(pointId)) return;
+        const timestamp = new Date(createdAt).getTime();
+        if (timestamp > (urgencyHistory.get(pointId)?.urgency_changed_at.getTime() ?? -Infinity)) {
+            urgencyHistory.set(pointId, { urgency_changed_at: new Date(timestamp), urgency_changed_by: username || '' });
+        }
+    };
+
+    const recordColor = (pointId, nextValue, createdAt, operatorName) => {
+        const target = targetColorById.get(pointId);
+        if (target === undefined || colorChangedAt.has(pointId)) {
+            return;
+        }
+        if (String(nextValue || '').trim().toLowerCase() === target) {
+            colorChangedAt.set(pointId, new Date(createdAt));
+            const operator = String(operatorName || '').trim();
+            if (operator) {
+                colorChangedBy.set(pointId, operator);
+            }
+        }
+    };
+    const recordAcceptance = (pointId, nextValue, createdAt, operatorName) => {
+        const target = targetAcceptanceById.get(pointId);
+        if (target === undefined || acceptanceChangedAt.has(pointId)) {
+            return;
+        }
+        if (normalizeAcceptanceStatus(nextValue) === target) {
+            acceptanceChangedAt.set(pointId, new Date(createdAt));
+            const operator = String(operatorName || '').trim();
+            if (operator) {
+                acceptanceChangedBy.set(pointId, operator);
+            }
+        }
+    };
+
+    const statusLogs = await logs.find({
+        type: { $in: [LOG_TYPES.POINT_UPDATE, LOG_TYPES.POINT_BATCH_STATUS_UPDATE] }
+    }).sort({ created_at: -1 });
+
+    statusLogs.forEach(log => {
+        const details = log && log.details ? log.details : {};
+        const createdAt = log && log.created_at;
+        if (!hasValidDate(createdAt)) {
+            return;
+        }
+
+        if (log.type === LOG_TYPES.POINT_BATCH_STATUS_UPDATE) {
+            const colorChanges = Array.isArray(details.color_changes) ? details.color_changes : [];
+            colorChanges.forEach(change => {
+                recordColor(String((change && change.point_id) || ''), change && change.to, createdAt, log.username);
+            });
+            if (Array.isArray(details.urgency_changes)) {
+                details.urgency_changes.forEach(change => recordUrgency(String(change?.point_id || ''), change, createdAt, log.username));
+            }
+            return;
+        }
+
+        const pointId = String(details.point_id || '');
+        const changes = details.changes || {};
+        recordUrgency(pointId, changes.urgency, createdAt, log.username);
+        if (changes.color) {
+            recordColor(pointId, changes.color.to, createdAt, log.username);
+        }
+        if (changes.acceptance_status) {
+            recordAcceptance(pointId, changes.acceptance_status.to, createdAt, log.username);
+        }
+    });
+
+    // 已归档日志：进度/验收仅在数据库日志未命中时补齐，派单取两处记录中最新的一条。
+    loadStatusChangeArchive().forEach(record => {
+        recordUrgency(record.pointId, record.urgencyChange, record.timestamp, record.username);
+        if (record.colorTo) {
+            recordColor(record.pointId, record.colorTo, record.timestamp, record.username);
+        }
+        if (record.acceptanceTo) {
+            recordAcceptance(record.pointId, record.acceptanceTo, record.timestamp, record.username);
+        }
+    });
+
+    // 日志中没有记录的点位：用创建者作为修改者（创建时即当前状态）
+    const creatorIds = Array.from(new Set(
+        [...pendingColor, ...pendingAcceptance]
+            .map(point => String(point.creator_id || ''))
+            .filter(Boolean)
+    ));
+    const creatorNameById = new Map();
+    if (creatorIds.length > 0) {
+        const creatorRecords = await users.find({ _id: { $in: creatorIds } });
+        creatorRecords.forEach(user => {
+            creatorNameById.set(String(user._id), String(user.username || ''));
+        });
+    }
+
+    for (const point of pendingColor) {
+        let inferred = colorChangedAt.get(String(point._id)) || null;
+        // 已完工点位：完工时间即进入"已完工"的时间
+        if (!inferred && isCompletedColor(point.color)) {
+            inferred = normalizeCompletedAtValue(point.completed_at);
+        }
+        inferred = inferred || normalizeCompletedAtValue(point.created_at);
+
+        const patch = {};
+        if (inferred && toTimestamp(point.status_changed_at) !== inferred.getTime()) {
+            patch.status_changed_at = inferred;
+        }
+        const operator = colorChangedBy.get(String(point._id))
+            || creatorNameById.get(String(point.creator_id || ''))
+            || '';
+        if (operator && String(point.status_changed_by || '').trim() !== operator) {
+            patch.status_changed_by = operator;
+        }
+        if (Object.keys(patch).length === 0) {
+            continue;
+        }
+        if (persist) await points.update({ _id: point._id }, { $set: patch });
+        if (patch.status_changed_at) {
+            point.status_changed_at = patch.status_changed_at;
+        }
+        if (patch.status_changed_by) {
+            point.status_changed_by = patch.status_changed_by;
+        }
+    }
+
+    for (const point of pendingAcceptance) {
+        const inferred = acceptanceChangedAt.get(String(point._id))
+            || normalizeCompletedAtValue(point.created_at);
+
+        const patch = {};
+        if (inferred && toTimestamp(point.acceptance_changed_at) !== inferred.getTime()) {
+            patch.acceptance_changed_at = inferred;
+        }
+        const operator = acceptanceChangedBy.get(String(point._id))
+            || creatorNameById.get(String(point.creator_id || ''))
+            || '';
+        if (operator && String(point.acceptance_changed_by || '').trim() !== operator) {
+            patch.acceptance_changed_by = operator;
+        }
+        if (Object.keys(patch).length === 0) {
+            continue;
+        }
+        if (persist) await points.update({ _id: point._id }, { $set: patch });
+        if (patch.acceptance_changed_at) {
+            point.acceptance_changed_at = patch.acceptance_changed_at;
+        }
+        if (patch.acceptance_changed_by) {
+            point.acceptance_changed_by = patch.acceptance_changed_by;
+        }
+    }
+
+    // Mark history without per-point evidence as checked, without inventing a time.
+    // Do not overwrite a concurrent real edit that has already stamped this field.
+    if (!persist) return list;
+    const noUrgencyHistory = [];
+    for (const point of pendingUrgency) {
+        const inferred = urgencyHistory.get(String(point._id));
+        if (inferred) {
+            Object.assign(point, inferred);
+            await points.update({ _id: point._id, urgency_changed_at: { $exists: false } }, { $set: inferred });
+        } else {
+            noUrgencyHistory.push(point._id);
+        }
+    }
+    if (noUrgencyHistory.length) {
+        await points.update({ _id: { $in: noUrgencyHistory }, urgency_changed_at: { $exists: false } },
+            { $set: { urgency_changed_at: null } }, { multi: true });
+    }
+    statusChangedHydrationSettled = true;
+    return list;
+}
+
 async function getRecentDeleteLogsForUser(userId, now = new Date()) {
     const rollingWindowStart = new Date(now.getTime() - ADVANCED_DELETE_LIMITS.rollingWindowMs);
     return logs.find({
@@ -245,14 +642,16 @@ async function getRecentDeleteLogsForUser(userId, now = new Date()) {
 }
 
 async function validateDeletePermissionForRequest(user, requestedDeleteCount) {
-    if (!user || user.role !== 'advanced') {
+    // “高级”级别角色（内置 advanced 或自定义高级角色）同样受删除频率/数量限制
+    const isAdvancedTier = !!user && user.role !== 'manager' && (user.role === 'advanced' || user.tier === 'advanced');
+    if (!isAdvancedTier) {
         return { allowed: true };
     }
 
     const now = new Date();
     const recentLogs = await getRecentDeleteLogsForUser(user.id, now);
     return validateAdvancedDeleteOperation({
-        role: user.role,
+        role: 'advanced',
         requestedDeleteCount,
         recentLogs,
         now
@@ -263,13 +662,31 @@ function hasBatchStatusValue(value) {
     return value !== undefined && value !== null && String(value).trim() !== '';
 }
 
-function buildBatchStatusUpdates(point, statusInput = {}, viewMode, now = new Date()) {
+function isAcceptanceDecision(previous, next) {
+    return previous === 'pending_acceptance' && (next === 'accepted' || next === 'rectification_required');
+}
+
+function buildBatchStatusUpdates(point, statusInput = {}, viewMode, now = new Date(), operatorName = '') {
     const normalizedViewMode = normalizeViewMode(viewMode);
     const updates = {};
+
+    // 批量修改批次（验收模式可修改 batch 字段）
+    if (statusInput.batch !== undefined) {
+        updates.batch = normalizeBatch(statusInput.batch);
+    }
 
     if (normalizedViewMode === 'acceptance') {
         updates.acceptance_status = normalizeAcceptanceStatus(statusInput.acceptance_status, point.acceptance_status);
         Object.assign(updates, buildPointUpdateModeFields(point, updates, normalizedViewMode));
+        if (updates.acceptance_status !== 'rectification_required') {
+            updates.acceptance_issue = '';
+        }
+        // 验收状态变化时记录验收状态的进入时间
+        if (updates.acceptance_status !== point.acceptance_status) {
+            updates.acceptance_changed_at = now;
+            updates.acceptance_changed_by = operatorName;
+            if (isAcceptanceDecision(point.acceptance_status, updates.acceptance_status)) updates.accepted_at = now;
+        }
         return updates;
     }
 
@@ -281,12 +698,21 @@ function buildBatchStatusUpdates(point, statusInput = {}, viewMode, now = new Da
     if (statusInput.color !== undefined || statusInput.urgency !== undefined) {
         const urgencyInput = statusInput.urgency !== undefined ? statusInput.urgency : point.urgency;
         updates.urgency = resolveUrgencyForColor(nextColor, urgencyInput);
+        if (updates.urgency !== resolveUrgencyForColor(point.color, point.urgency)) {
+            updates.urgency_changed_at = now;
+            updates.urgency_changed_by = operatorName;
+        }
     }
 
     Object.assign(updates, buildPointUpdateModeFields(point, updates, normalizedViewMode));
 
     const previousColor = normalizeColorValue(point.color, '');
     const normalizedNextColor = normalizeColorValue(nextColor, '');
+    // 进度状态变化时记录当前状态的进入时间（用于看板"修改时间"）
+    if (normalizedNextColor !== previousColor) {
+        updates.status_changed_at = now;
+        updates.status_changed_by = operatorName;
+    }
     if (!isCompletedColor(previousColor) && isCompletedColor(normalizedNextColor)) {
         updates.completed_at = now;
     } else if (isCompletedColor(previousColor) && !isCompletedColor(normalizedNextColor)) {
@@ -300,6 +726,7 @@ function groupPointMediaByStage(pointImages) {
     const beforeImages = [];
     const afterImages = [];
     const acceptanceImages = [];
+    const rectificationImages = [];
 
     (pointImages || []).forEach(image => {
         const mapped = {
@@ -318,10 +745,15 @@ function groupPointMediaByStage(pointImages) {
             return;
         }
 
+        if (mapped.stage === 'rectification') {
+            rectificationImages.push(mapped);
+            return;
+        }
+
         beforeImages.push(mapped);
     });
 
-    return { beforeImages, afterImages, acceptanceImages };
+    return { beforeImages, afterImages, acceptanceImages, rectificationImages };
 }
 
 function countPointMediaByStage(pointImages, stage) {
@@ -377,11 +809,10 @@ function resolveSafeMediaExtension(file) {
 
 const storage = multer.diskStorage({
     destination: (req, file, cb) => {
-        const uploadDir = path.join(__dirname, '../public/uploads');
-        if (!fs.existsSync(uploadDir)) {
-            fs.mkdirSync(uploadDir, { recursive: true });
+        if (!fs.existsSync(MEDIA_UPLOAD_DIR)) {
+            fs.mkdirSync(MEDIA_UPLOAD_DIR, { recursive: true });
         }
-        cb(null, uploadDir);
+        cb(null, MEDIA_UPLOAD_DIR);
     },
     filename: (req, file, cb) => {
         const safeExt = resolveSafeMediaExtension(file);
@@ -389,12 +820,12 @@ const storage = multer.diskStorage({
             cb(new Error('Only image or video files are allowed'));
             return;
         }
-        const uniqueName = `${Date.now()}-${Math.round(Math.random() * 1E9)}.${safeExt}`;
+        const uniqueName = `${Date.now()}-${crypto.randomUUID()}.${safeExt}`;
         cb(null, uniqueName);
     }
 });
 
-const upload = multer({
+const mediaUploadOptions = {
     storage,
     limits: { fileSize: MAX_VIDEO_SIZE_BYTES },
     fileFilter: (req, file, cb) => {
@@ -422,7 +853,8 @@ const upload = multer({
 
         cb(null, true);
     }
-});
+};
+const upload = multer(mediaUploadOptions);
 function isVideoUploadFile(file) {
     const fileName = String((file && file.originalname) || (file && file.filename) || '').toLowerCase();
     const mimetype = String((file && file.mimetype) || '').toLowerCase();
@@ -451,17 +883,83 @@ function handleSingleMediaUpload(req, res, next) {
     });
 }
 
+const uploadPointBeforeMedia = multer({
+    ...mediaUploadOptions,
+    limits: { ...mediaUploadOptions.limits, fields: 1, fieldSize: 64 * 1024 }
+}).array('before_media', getMediaStageLimit('before'));
+
+async function discardCreateMedia(files) {
+    for (const file of files) {
+        try {
+            await fs.promises.rm(file.path, { force: true });
+        } catch (err) {
+            console.error('Failed cleaning up point creation media:', err.code);
+        }
+    }
+}
+
+function handlePointCreateMedia(req, res, next) {
+    if (!req.is('multipart/form-data')) return next();
+    return uploadPointBeforeMedia(req, res, async err => {
+        if (err) {
+            await discardCreateMedia(req.files || []);
+            const message = err.code === 'LIMIT_UNEXPECTED_FILE'
+                ? `请使用「整改前图片/视频」，最多上传 ${getMediaStageLimit('before')} 个文件`
+                : getUploadMiddlewareErrorMessage(err);
+            return res.status(400).json({ error: message });
+        }
+        try {
+            const point = JSON.parse(req.body.point);
+            if (!point || typeof point !== 'object' || Array.isArray(point)) throw new Error();
+            req.body = point;
+        } catch {
+            await discardCreateMedia(req.files || []);
+            return res.status(400).json({ error: '点位资料格式不正确' });
+        }
+        return next();
+    });
+}
+
+function getMediaSizeError(file) {
+    if (file.size === 0) return '图片/视频文件不能为空';
+    const video = isVideoUploadFile(file);
+    if (file.size <= (video ? MAX_VIDEO_SIZE_BYTES : MAX_IMAGE_SIZE_BYTES)) return '';
+    return `文件大小不能超过 ${video ? MAX_VIDEO_SIZE_MB : MAX_IMAGE_SIZE_MB} MB`;
+}
+
 const watermarkUpload = multer({
     storage: multer.memoryStorage(),
-    limits: { fileSize: MAX_IMAGE_SIZE_BYTES },
-    fileFilter: (req, file, cb) => {
-        if (file && file.mimetype && file.mimetype.startsWith('image/')) {
-            cb(null, true);
-            return;
-        }
-        cb(new Error('Only image files are allowed'));
+    limits: { fileSize: MAX_OCR_BYTES + 1, files: 1, fields: 0, parts: 2 }
+}).single('image');
+let activeWatermarkUploads = 0;
+
+async function receiveWatermarkPhoto(req, res, next) {
+    try {
+        const policy = await checkModeRead({ user: req.user, mode: getRequestedViewMode(req) });
+        if (!policy.allowed) return sendPolicyDenial(res, policy);
+    } catch {
+        return res.status(500).json({ error: '无法验证水印识别权限' });
     }
-});
+    if (activeWatermarkUploads >= 3) {
+        return res.status(503).json({ code: 'WATERMARK_OCR_BUSY', error: '水印识别繁忙，请稍后重试' });
+    }
+    activeWatermarkUploads++;
+    function release() {
+        res.off('finish', release);
+        res.off('close', release);
+        activeWatermarkUploads--;
+    }
+    res.once('finish', release);
+    res.once('close', release);
+    watermarkUpload(req, res, err => {
+        if (res.destroyed) return;
+        if (!err) return next();
+        if (err.code === 'LIMIT_FILE_SIZE') {
+            return res.status(413).json({ code: 'WATERMARK_OCR_SIZE', error: '水印图片不能超过 10 MB' });
+        }
+        return res.status(400).json({ code: 'WATERMARK_OCR_UPLOAD', error: '请在 image 字段上传一张水印照片' });
+    });
+}
 
 const WATERMARK_HOSTS = ['xhey.top', 'net-cloud.xhey.top', 'static.xhey.top'];
 const WATERMARK_SOURCE_ALLOWED_HOSTS = [...WATERMARK_HOSTS, 'qr61.cn'];
@@ -746,139 +1244,28 @@ async function resolveWatermarkPayloadFromUrl(url) {
         name: pointName
     };
 }
-function getImageDataFromJimp(image) {
-    return {
-        data: new Uint8ClampedArray(image.bitmap.data),
-        width: image.bitmap.width,
-        height: image.bitmap.height
-    };
-}
-
-function tryDecodeQr(image) {
-    const { data, width, height } = getImageDataFromJimp(image);
-    const result = jsQR(data, width, height, { inversionAttempts: 'attemptBoth' });
-    return result && result.data ? result.data : '';
-}
-
-function preprocessQrVariant(image, variant) {
-    const working = image.clone();
-
-    if (variant.normalize) {
-        working.normalize();
-    }
-    if (variant.greyscale) {
-        working.greyscale();
-    }
-    if (typeof variant.contrast === 'number') {
-        working.contrast(variant.contrast);
-    }
-    if (typeof variant.brightness === 'number') {
-        working.brightness(variant.brightness);
-    }
-    if (typeof variant.posterize === 'number') {
-        working.posterize(variant.posterize);
-    }
-    if (typeof variant.blur === 'number') {
-        working.blur(variant.blur);
-    }
-    if (typeof variant.threshold === 'number') {
-        working.threshold({ max: variant.threshold });
-    }
-    if (variant.invert) {
-        working.invert();
-    }
-    if (variant.rotate) {
-        working.rotate(variant.rotate, false);
-    }
-
-    return working;
-}
-
-function cropQrRegion(image, region) {
-    const width = image.bitmap.width;
-    const height = image.bitmap.height;
-    const cropX = Math.max(0, Math.floor(width * region.x));
-    const cropY = Math.max(0, Math.floor(height * region.y));
-    const cropWidth = Math.max(1, Math.min(width - cropX, Math.floor(width * region.width)));
-    const cropHeight = Math.max(1, Math.min(height - cropY, Math.floor(height * region.height)));
-    return image.clone().crop(cropX, cropY, cropWidth, cropHeight);
-}
-
-function resizeQrImage(image, targetLongEdge) {
-    if (!targetLongEdge) {
-        return image.clone();
-    }
-
-    const width = image.bitmap.width;
-    const height = image.bitmap.height;
-    const longEdge = Math.max(width, height);
-    if (longEdge <= targetLongEdge) {
-        return image.clone();
-    }
-
-    if (width >= height) {
-        return image.clone().resize(targetLongEdge, Jimp.AUTO, Jimp.RESIZE_BICUBIC);
-    }
-
-    return image.clone().resize(Jimp.AUTO, targetLongEdge, Jimp.RESIZE_BICUBIC);
-}
-
-const WATERMARK_DECODE_MAX_SOURCE_LONG_EDGE = 2000;
-const WATERMARK_DECODE_MAX_ATTEMPTS = 120;
-
-async function decodeWatermarkUrlFromImageBuffer(buffer) {
-    let baseImage = await Jimp.read(buffer);
-
-    // Bound the working resolution first so a huge upload cannot inflate every
-    // downstream crop/resize/decode into an expensive operation.
-    const sourceLongEdge = Math.max(baseImage.bitmap.width, baseImage.bitmap.height);
-    if (sourceLongEdge > WATERMARK_DECODE_MAX_SOURCE_LONG_EDGE) {
-        baseImage = resizeQrImage(baseImage, WATERMARK_DECODE_MAX_SOURCE_LONG_EDGE);
-    }
-
-    const scaleTargets = [null, 1400, 1000];
-    const regions = [
-        { x: 0, y: 0, width: 1, height: 1 },
-        { x: 0.52, y: 0, width: 0.48, height: 0.48 },
-        { x: 0.60, y: 0.04, width: 0.34, height: 0.34 },
-        { x: 0.66, y: 0.06, width: 0.26, height: 0.26 }
-    ];
-    const variants = [
-        {},
-        { normalize: true, greyscale: true, contrast: 0.4 },
-        { normalize: true, greyscale: true, contrast: 0.8, posterize: 2 },
-        { normalize: true, greyscale: true, threshold: 200 },
-        { normalize: true, greyscale: true, threshold: 160 },
-        { normalize: true, greyscale: true, brightness: 0.1, contrast: 0.7 },
-        { normalize: true, greyscale: true, contrast: 0.5, invert: true },
-        { normalize: true, greyscale: true, blur: 1, contrast: 0.7 }
-    ];
-
-    let attempts = 0;
-    for (const region of regions) {
-        const cropped = cropQrRegion(baseImage, region);
-        for (const targetLongEdge of scaleTargets) {
-            const resized = resizeQrImage(cropped, targetLongEdge);
-            for (const variant of variants) {
-                if (attempts >= WATERMARK_DECODE_MAX_ATTEMPTS) {
-                    return '';
-                }
-                attempts += 1;
-                const decoded = tryDecodeQr(preprocessQrVariant(resized, variant));
-                if (decoded) {
-                    return decoded;
-                }
-            }
-        }
-    }
-
-    return '';
+// Apply the same live catalog to list, search and export, after access checks.
+async function resolveAndFilterTags(pointsInScope, query) {
+    const index = await getTagIndex();
+    const ids = new Set(normalizeRawQueryList(query.tag_ids));
+    const term = typeof query.keyword === 'string' ? query.keyword.trim().toLowerCase() : '';
+    return pointsInScope.filter(point => {
+        Object.assign(point, pointTags(point, index));
+        if (ids.size && !point.tag_ids.some(id => ids.has(id))) return false;
+        return !term || [point.name, point.serial_id, point.remark, point.reporter, point.batch,
+            point.acceptance_issue, ...point.tags.map(tag => tag.name)]
+            .some(value => String(value ?? '').toLowerCase().includes(term));
+    });
 }
 
 // Get all points for the authenticated user's regions
-router.get('/', requireAuth, async (req, res) => {
+async function listPoints(req, res) {
     try {
         const viewMode = getRequestedViewMode(req);
+        const readPolicy = await checkModeRead({ user: req.user, mode: viewMode });
+        if (!readPolicy.allowed) {
+            return sendPolicyDenial(res, readPolicy);
+        }
         const colorFilters = viewMode === 'acceptance'
             ? normalizeRawQueryList(req.query.color)
                 .map(value => normalizeAcceptanceStatusFilter(value))
@@ -891,12 +1278,14 @@ router.get('/', requireAuth, async (req, res) => {
                 .map(value => normalizeUrgencyValue(value, ''))
                 .filter(Boolean)
             : [];
+        const batchFilters = normalizeRawQueryList(req.query.batch);
 
         let allPoints = await points.find({}).sort({ created_at: -1 });
         await hydratePointCompletionDates(allPoints);
+        await hydratePointStatusChangedDates(allPoints);
         allPoints = allPoints
             .map(point => normalizePointRecord(point))
-            .filter(point => isPointAccessibleToUser(point, req.user))
+            .filter(point => matchesPointReadScope(point, req))
             .filter(point => isPointVisibleInMode(point, viewMode));
         if (colorFilters.length > 0) {
             allPoints = allPoints.filter(point => (
@@ -908,13 +1297,20 @@ router.get('/', requireAuth, async (req, res) => {
         if (urgencyFilters.length > 0) {
             allPoints = allPoints.filter(point => urgencyFilters.includes(resolveUrgencyForColor(point.color, point.urgency, '')));
         }
+        if (batchFilters.length > 0) {
+            allPoints = allPoints.filter(point => batchFilters.includes(normalizeBatch(point.batch)));
+        }
+
+        allPoints = await resolveAndFilterTags(allPoints, req.query);
 
         // Get image counts and creator names
+        const workloadPrices = viewMode === 'acceptance' ? await getWorkloadPrices() : null;
         const result = await Promise.all(allPoints.map(async (p) => {
             const imageCount = await images.count({ point_id: p._id });
             const creator = await users.findOne({ _id: p.creator_id });
             return {
                 id: p._id,
+                serial_id: p.serial_id || '',
                 name: p.name,
                 color: p.color,
                 urgency: resolveUrgencyForColor(p.color, p.urgency),
@@ -926,10 +1322,26 @@ router.get('/', requireAuth, async (req, res) => {
                 visible_in_acceptance: p.visible_in_acceptance,
                 visible_in_construction: p.visible_in_construction,
                 region: p.region,
+                batch: p.batch || '',
+                tag_ids: p.tag_ids,
+                tags: p.tags,
+                acceptance_issue: p.acceptance_issue || '',
+                ...(workloadPrices && { construction_fee: calculateConstructionFee(p.acceptance_workload, workloadPrices) }),
+                ...(viewMode === 'acceptance' && (req.consoleRegions !== undefined || req.baseUrl === '/mobile-dashboard') && {
+                    acceptance_workload: p.acceptance_workload,
+                    construction_materials: p.construction_materials,
+                    workload_reviewed_normal: p.workload_reviewed_normal === true
+                }),
                 creator_id: p.creator_id,
                 creator_name: creator ? creator.username : 'Unknown user',
                 created_at: p.created_at,
                 completed_at: normalizeCompletedAtValue(p.completed_at),
+                status_changed_at: normalizeStatusChangedAt(p.status_changed_at, p.created_at),
+                urgency_changed_at: normalizeCompletedAtValue(p.urgency_changed_at),
+                urgency_changed_by: p.urgency_changed_by || '',
+                status_changed_by: p.status_changed_by || (creator ? creator.username : ''),
+                acceptance_changed_at: normalizeStatusChangedAt(p.acceptance_changed_at, p.created_at),
+                acceptance_changed_by: p.acceptance_changed_by || (creator ? creator.username : ''),
                 image_count: imageCount
             };
         }));
@@ -938,6 +1350,90 @@ router.get('/', requireAuth, async (req, res) => {
     } catch (err) {
         res.status(500).json({ error: 'Internal server error' });
     }
+}
+router.get('/', requireAuth, listPoints);
+
+router.get('/tags/config', requireAuth, async (req, res, next) => {
+    try {
+        res.set('Cache-Control', 'private, no-store').json(await getTagConfig(req.user));
+    } catch (error) { next(error); }
+});
+
+router.put('/tags/config', requireOperationsAdmin, async (req, res, next) => {
+    try {
+        const { config, changes, region } = await saveTagConfig(req.body, req.user);
+        await addSettingsLog(req.user, 'point_tags', changes, {target: region});
+        res.json(config);
+    } catch (error) {
+        if (error.code === 'TAG_REGION_DENIED') return res.status(403).json({ error: error.message, code: error.code });
+        if (error.code === 'INVALID_POINT_TAGS' || error.code === 'TAG_CONFIG_CONFLICT') {
+            return res.status(error.code === 'TAG_CONFIG_CONFLICT' ? 409 : 400)
+                .json({ error: error.message, code: error.code });
+        }
+        next(error);
+    }
+});
+
+router.get('/console', requireAuth, scopeConsoleRegions, listPoints);
+
+function reviewWorkload(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw) ||
+        Object.values(raw).some(value => !['number', 'string'].includes(typeof value))) {
+        throw new Error('Invalid workload');
+    }
+    return normalizeAcceptanceWorkload(raw);
+}
+
+// Only the console can submit reviews. A scoped dashboard cookie remains read-only.
+router.put('/console/:id/workload-review', requireRole('advanced'), scopeConsoleRegions, async (req, res, next) => {
+    const mode = 'acceptance';
+    const { id } = req.params;
+    const body = req.body || {};
+    const mark = body.mark_normal === true;
+    if (req.query.view_mode !== mode || Object.keys(body).length !== 2 ||
+        !Object.hasOwn(body, 'expected_workload') || !Object.hasOwn(body, mark ? 'mark_normal' : 'acceptance_workload')) {
+        return res.status(400).json({ error: '请在验收模式下单独提交工作量或正常标记' });
+    }
+    let expected, workload;
+    try {
+        expected = reviewWorkload(body.expected_workload);
+        workload = mark ? expected : reviewWorkload(body.acceptance_workload);
+    } catch {
+        return res.status(400).json({ error: '工作量须为 0 到 9999.999 的数字，最多三位小数' });
+    }
+    if (!Object.keys(workload).length) return res.status(400).json({ error: '请至少填写一项工作量' });
+    try {
+        const read = await checkModeRead({ user: req.user, mode });
+        if (!read.allowed) return sendPolicyDenial(res, read);
+        // A review is an explicit workload privilege, even when its value is unchanged.
+        const write = await checkPointWrite({ user: req.user, mode, operation: 'update', body: { acceptance_workload: workload } });
+        const quickFill = !mark && !Object.keys(expected).length &&
+            req.user.permissions?.acceptance?.acceptance_workload_quick_fill === true;
+        if (!write.allowed && !quickFill) return sendPolicyDenial(res, write);
+        const stored = await points.findOne({ _id: id });
+        const point = normalizePointRecord(stored);
+        if (!point || !isPointVisibleInMode(point, mode) || !matchesPointReadScope(point, req) ||
+            !isPointAccessibleToUser(point, req.user)) return res.status(404).json({ error: '点位不存在或不可访问' });
+        const conflict = () => res.status(409).json({ error: '点位或工作量已变化，请刷新看板后重试' });
+        if (!isDeepStrictEqual(point.acceptance_workload, expected)) return conflict();
+        const reviewed = point.workload_reviewed_normal === true;
+        if (mark ? reviewed : isDeepStrictEqual(workload, expected)) return res.json({ changed: false });
+        const guard = { _id: id };
+        for (const key of ['acceptance_workload', 'workload_reviewed_normal', 'region', 'visible_in_acceptance', 'visible_in_construction', 'color']) {
+            guard[key] = stored[key] === undefined ? { $exists: false } : stored[key];
+        }
+        const changes = {}, values = { workload_reviewed_normal: mark };
+        if (!mark) {
+            values.acceptance_workload = workload;
+            changes.acceptance_workload = { from: expected, to: workload };
+        }
+        if (mark !== reviewed) changes.workload_reviewed_normal = { from: reviewed, to: mark };
+        if (!await points.update(guard, { $set: values })) return conflict();
+        await addLog(LOG_TYPES.POINT_UPDATE, req.user.id, req.user.username, {
+            point_id: id, point_name: point.name, region: point.region, changes
+        });
+        res.json({ changed: true });
+    } catch (err) { next(err); }
 });
 
 // Parse watermark photo URL to extract coordinates and name
@@ -956,42 +1452,42 @@ router.post('/parse-watermark-url', requireAuth, async (req, res) => {
     }
 });
 
-// Parse watermark photo file and extract coordinates and name
-router.post('/parse-watermark-image', requireAuth, watermarkUpload.single('image'), async (req, res) => {
+// OCR the visible pixels; the legacy URL endpoint is intentionally independent.
+router.post('/parse-watermark-image', requireAuth, receiveWatermarkPhoto, async (req, res) => {
     try {
-        if (!req.file || !req.file.buffer) {
-            return res.status(400).json({ error: 'Missing watermark image file' });
+        if (!req.file?.buffer) {
+            return res.status(400).json({ code: 'WATERMARK_OCR_UPLOAD', error: '请选择一张水印照片' });
         }
-
-        const url = await decodeWatermarkUrlFromImageBuffer(req.file.buffer);
-        if (!url) {
-            return res.status(400).json({ error: 'Unable to decode a watermark QR code from the image' });
-        }
-
-        const result = await resolveWatermarkPayloadFromUrl(url);
-        res.json(result);
+        const fields = await recognizeWatermarkPhoto(req.file.buffer);
+        res.set('Cache-Control', 'no-store').json(watermarkReply(fields, req.query.partial === '1'));
     } catch (err) {
-        console.error('Parse watermark image error:', err);
-        const status = err.status || 500;
-        const message = status < 500
-            ? (err.message || '水印图片解析失败')
-            : '水印图片解析失败';
-        res.status(status).json({ error: message });
+        if (err instanceof WatermarkOCRError) {
+            return res.status(err.status).json({ error: err.message, code: err.code });
+        }
+        console.error('Watermark OCR request failed');
+        res.status(500).json({ code: 'WATERMARK_OCR_UNAVAILABLE', error: '图片识别暂不可用，请稍后再试或手动填写' });
     }
 });
 
 // Export points (advanced user and above)
-router.get('/export', requireRole('advanced', 'admin'), async (req, res) => {
+async function exportPoints(req, res) {
     try {
         const viewMode = getRequestedViewMode(req);
+        const readPolicy = await checkModeRead({ user: req.user, mode: viewMode });
+        if (!readPolicy.allowed) {
+            return sendPolicyDenial(res, readPolicy);
+        }
         const selectedIds = normalizeRawQueryList(req.query.id);
         const query = selectedIds.length > 0 ? { _id: { $in: selectedIds } } : {};
         let exportPoints = await points.find(query).sort({ created_at: -1 });
         await hydratePointCompletionDates(exportPoints);
         exportPoints = exportPoints
             .map(point => normalizePointRecord(point))
-            .filter(point => isPointAccessibleToUser(point, req.user))
+            .filter(point => matchesPointReadScope(point, req))
             .filter(point => isPointVisibleInMode(point, viewMode));
+        exportPoints = await resolveAndFilterTags(exportPoints, req.query);
+        // A selected export must not mark the whole database's dashboard calibration as complete.
+        if (viewMode === 'construction') await hydratePointStatusChangedDates(exportPoints, { persist: false });
         const pointIds = exportPoints.map(point => point._id);
         const pointMedia = pointIds.length > 0
             ? await images.find({ point_id: { $in: pointIds } }).sort({ created_at: 1 })
@@ -1003,7 +1499,9 @@ router.get('/export', requireRole('advanced', 'admin'), async (req, res) => {
             acc[pointId].push(media);
             return acc;
         }, {});
+        const workloadPrices = viewMode === 'acceptance' ? await getWorkloadPrices() : null;
         const exportData = exportPoints.map(point => {
+            const tags = point.tags.map(tag => tag.name).join('、');
             const mediaColumns = buildPointMediaExportColumns(
                 mediaByPointId[String(point._id)] || [],
                 { includeAcceptance: viewMode === 'acceptance' }
@@ -1011,20 +1509,29 @@ router.get('/export', requireRole('advanced', 'admin'), async (req, res) => {
 
             if (viewMode === 'acceptance') {
                 return {
+                    serial_id: point.serial_id || '',
                     name: point.name,
+                    tags,
                     progress: getAcceptanceStatusLabel(point.acceptance_status),
+                    batch: point.batch || '',
+                    acceptance_issue: point.acceptance_issue || '',
                     lng: point.lng,
                     lat: point.lat,
                     reporter: point.reporter || '',
                     remark: point.remark || '',
                     completed_at: normalizeCompletedAtValue(point.completed_at),
+                    accepted_at: normalizeCompletedAtValue(point.accepted_at),
+                    rectified_at: normalizeCompletedAtValue(point.rectified_at),
                     ...mediaColumns,
-                    ...buildAcceptanceWorkloadExportColumns(point.acceptance_workload || {})
+                    ...buildAcceptanceWorkloadExportColumns(point.acceptance_workload),
+                    construction_fee: calculateConstructionFee(point.acceptance_workload, workloadPrices)
                 };
             }
 
             return {
+                serial_id: point.serial_id || '',
                 name: point.name,
+                tags,
                 color: point.color,
                 urgency: resolveUrgencyForColor(point.color, point.urgency),
                 lng: point.lng,
@@ -1032,8 +1539,10 @@ router.get('/export', requireRole('advanced', 'admin'), async (req, res) => {
                 reporter: point.reporter || '',
                 remark: point.remark || '',
                 created_at: point.created_at || null,
+                status_changed_at: getConstructionExportStatusTime(point),
                 completed_at: normalizeCompletedAtValue(point.completed_at),
-                ...mediaColumns
+                ...mediaColumns,
+                ...buildConstructionMaterialsExportColumns(point.construction_materials)
             };
         });
 
@@ -1044,12 +1553,19 @@ router.get('/export', requireRole('advanced', 'admin'), async (req, res) => {
     } catch (err) {
         res.status(500).json({ error: 'Internal server error' });
     }
-});
+}
+router.get('/export', requireRole('advanced', 'admin'), exportPoints);
+router.get('/console/export', requireRole('advanced', 'admin'), scopeConsoleRegions, exportPoints);
 
-// Get point by ID with images
-router.get('/:id', requireAuth, async (req, res) => {
+// Get point by ID with images; shared by acceptance workload quick fill.
+async function sendPointDetail(req, res, requireVisible = false) {
     try {
         const { id } = req.params;
+        const viewMode = getRequestedViewMode(req);
+        const readPolicy = await checkModeRead({ user: req.user, mode: viewMode });
+        if (!readPolicy.allowed) {
+            return sendPolicyDenial(res, readPolicy);
+        }
 
         const storedPoint = await points.findOne({ _id: id });
         if (!storedPoint) {
@@ -1058,16 +1574,19 @@ router.get('/:id', requireAuth, async (req, res) => {
 
         await hydratePointCompletionDates([storedPoint]);
         const point = normalizePointRecord(storedPoint);
-        if (!isPointAccessibleToUser(point, req.user)) {
+        if (!isPointAccessibleToUser(point, req.user) || (requireVisible && !isPointVisibleInMode(point, viewMode))) {
             return res.status(404).json({ error: 'Point not found' });
         }
 
         const creator = await users.findOne({ _id: point.creator_id });
         const pointImages = await images.find({ point_id: id }).sort({ created_at: 1 });
-        const { beforeImages, afterImages, acceptanceImages } = groupPointMediaByStage(pointImages);
+        const { beforeImages, afterImages, acceptanceImages, rectificationImages } = groupPointMediaByStage(pointImages);
+        const workloadPrices = viewMode === 'acceptance' && isPointVisibleInMode(point, viewMode)
+            ? await getWorkloadPrices() : null;
 
         res.json({
             id: point._id,
+            serial_id: point.serial_id || '',
             name: point.name,
             color: point.color,
             urgency: resolveUrgencyForColor(point.color, point.urgency),
@@ -1079,18 +1598,143 @@ router.get('/:id', requireAuth, async (req, res) => {
             visible_in_acceptance: point.visible_in_acceptance,
             visible_in_construction: point.visible_in_construction,
             region: point.region,
+            batch: point.batch || '',
+            ...pointTags(point, await getTagIndex()),
+            acceptance_issue: point.acceptance_issue || '',
             acceptance_workload: point.acceptance_workload,
+            construction_materials: point.construction_materials,
+            ...(workloadPrices && { construction_fee: calculateConstructionFee(point.acceptance_workload, workloadPrices) }),
             creator_id: point.creator_id,
             creator_name: creator ? creator.username : 'Unknown user',
             created_at: point.created_at,
             completed_at: normalizeCompletedAtValue(point.completed_at),
+            status_changed_at: normalizeStatusChangedAt(point.status_changed_at, point.created_at),
+            status_changed_by: point.status_changed_by || '',
+            acceptance_changed_at: normalizeStatusChangedAt(point.acceptance_changed_at, point.created_at),
+            acceptance_changed_by: point.acceptance_changed_by || '',
             images: beforeImages,
             before_images: beforeImages,
             after_images: afterImages,
-            acceptance_images: acceptanceImages
+            acceptance_images: acceptanceImages,
+            rectification_images: rectificationImages
         });
     } catch (err) {
         res.status(500).json({ error: 'Internal server error' });
+    }
+}
+
+router.get('/:id', requireAuth, (req, res) => sendPointDetail(req, res));
+
+router.put('/:id/acceptance-issue', requireAuth, async (req, res) => {
+    const mode = 'construction';
+    if (req.query.view_mode !== mode) {
+        return res.status(400).json({ error: '仅施工模式可快捷保存验收问题' });
+    }
+    const issue = req.body?.acceptance_issue;
+    if (typeof issue !== 'string' || issue.length > 2000 || Object.keys(req.body).length !== 1) {
+        return res.status(400).json({ error: '只能提交验收问题文本（最多 2000 字符）' });
+    }
+    try {
+        const readPolicy = await checkModeRead({ user: req.user, mode });
+        if (!readPolicy.allowed) return sendPolicyDenial(res, readPolicy);
+        const writePolicy = await checkPointWrite({ user: req.user, mode, operation: 'update', body: req.body });
+        if (!writePolicy.allowed) return sendPolicyDenial(res, writePolicy);
+        const { id } = req.params;
+        const stored = await points.findOne({ _id: id });
+        const point = normalizePointRecord(stored);
+        if (!point || !isPointVisibleInMode(point, mode) || !isPointAccessibleToUser(point, req.user)) {
+            return res.status(404).json({ error: 'Point not found' });
+        }
+        const conflict = () => res.status(409).json({ error: '点位状态或验收问题已变化，请刷新详情后再操作' });
+        if (point.acceptance_status !== 'rectification_required') return conflict();
+        const value = normalizeAcceptanceIssue(issue);
+        if (value === point.acceptance_issue) return sendPointDetail(req, res, true);
+
+        // Do not save over an intervening edit or after the point leaves the eligible scope.
+        const query = { _id: id };
+        for (const key of ['acceptance_issue', 'acceptance_status', 'visible_in_construction', 'region']) {
+            query[key] = stored[key] === undefined ? { $exists: false } : stored[key];
+        }
+        if (!await points.update(query, { $set: { acceptance_issue: value } })) return conflict();
+        await addLog(LOG_TYPES.POINT_UPDATE, req.user.id, req.user.username, {
+            point_id: id, point_name: point.name, region: point.region,
+            changes: { acceptance_issue: { from: point.acceptance_issue, to: value } }
+        });
+        return sendPointDetail(req, res, true);
+    } catch {
+        return res.status(500).json({ error: 'Internal server error' });
+    }
+});
+
+router.put('/:id/acceptance-workload', requireAuth, async (req, res) => {
+    const viewMode = 'acceptance';
+    if (req.query.view_mode !== viewMode || getRequestedViewMode(req) !== viewMode) {
+        return res.status(400).json({ error: '仅验收模式可补填验收工作量' });
+    }
+    try {
+        const readPolicy = await checkModeRead({ user: req.user, mode: viewMode });
+        if (!readPolicy.allowed) return sendPolicyDenial(res, readPolicy);
+        if (req.user.permissions?.acceptance?.acceptance_workload_quick_fill !== true) {
+            return sendPolicyDenial(res, { error: '没有补填验收工作量的权限' });
+        }
+        if (!req.body || !Object.hasOwn(req.body, 'acceptance_workload') ||
+            Object.keys(req.body).some(k => !['acceptance_workload', 'construction_materials'].includes(k))) {
+            return res.status(400).json({ error: '只能提交验收工作量和施工材料' });
+        }
+        let workload;
+        try {
+            const rawWorkload = req.body.acceptance_workload;
+            if (Object.values(rawWorkload ?? {}).some(value => value !== null && typeof value === 'object')) {
+                throw new Error('Workload values must be scalar');
+            }
+            workload = normalizeAcceptanceWorkload(rawWorkload);
+        } catch {
+            return res.status(400).json({ error: '验收工作量格式不正确，请填写 0 到 9999.999 的数字（最多三位小数）' });
+        }
+        let materials;
+        if (Object.hasOwn(req.body, 'construction_materials')) {
+            try {
+                materials = normalizeConstructionMaterials(req.body.construction_materials);
+            } catch {
+                return res.status(400).json({ error: INVALID_CONSTRUCTION_MATERIALS });
+            }
+        }
+        const { id } = req.params;
+        const stored = await points.findOne({ _id: id });
+        const point = normalizePointRecord(stored);
+        if (!point || !isPointVisibleInMode(point, viewMode) || !isPointAccessibleToUser(point, req.user)) {
+            return res.status(404).json({ error: 'Point not found' });
+        }
+        const conflict = () => res.status(409).json({ error: '点位、验收工作量或施工材料已变化，请刷新详情后再操作' });
+        if (Object.keys(point.acceptance_workload).length) return conflict();
+
+        // Compare stored fields atomically, so concurrent submissions cannot overwrite one another.
+        const query = { _id: id };
+        for (const key of ['acceptance_workload', 'visible_in_acceptance', 'visible_in_construction', 'color', 'region']) {
+            query[key] = stored[key] === undefined ? { $exists: false } : stored[key];
+        }
+        const values = {}, changes = {};
+        if (Object.keys(workload).length) {
+            values.acceptance_workload = workload;
+            values.workload_reviewed_normal = false;
+            changes.acceptance_workload = { from: {}, to: workload };
+        }
+        if (materials && !isDeepStrictEqual(materials, point.construction_materials)) {
+            query.construction_materials = stored.construction_materials === undefined
+                ? { $exists: false } : stored.construction_materials;
+            values.construction_materials = materials;
+            changes.construction_materials = { from: point.construction_materials, to: materials };
+        }
+        if (!Object.keys(values).length) {
+            return res.status(400).json({ error: '请填写验收工作量或修改施工材料' });
+        }
+        if (!await points.update(query, { $set: values })) return conflict();
+        await addLog(LOG_TYPES.POINT_UPDATE, req.user.id, req.user.username, {
+            point_id: id, point_name: point.name, region: point.region, changes
+        });
+        return sendPointDetail(req, res, true);
+    } catch (err) {
+        return res.status(500).json({ error: 'Internal server error' });
     }
 });
 
@@ -1104,9 +1748,22 @@ function parseCoordinateWithinAllowedRange(value) {
 }
 
 // Create point (normal user and above)
-router.post('/', requireRole('normal', 'advanced', 'admin'), requireMutableViewMode, async (req, res) => {
+router.post('/', requireRole('normal', 'advanced', 'admin'), handlePointCreateMedia, requireMutableViewMode, async (req, res) => {
+    const beforeFiles = req.files || [];
+    let createdPoint = false;
+    let pendingPointId;
     try {
         const viewMode = getRequestedViewMode(req);
+        const createPolicy = await checkPointWrite({
+            user: req.user,
+            mode: viewMode,
+            operation: 'create',
+            body: req.body,
+            defaultRegion: getRequestRegionConfig(req.user).default_region
+        });
+        if (!createPolicy.allowed) {
+            return sendPolicyDenial(res, createPolicy);
+        }
         const { name, color, lng, lat, urgency } = req.body;
         const constructionFields = getPointConstructionFallbackFields({
             viewMode,
@@ -1128,29 +1785,75 @@ router.post('/', requireRole('normal', 'advanced', 'admin'), requireMutableViewM
             return res.status(400).json({ error: 'Invalid point progress color' });
         }
 
+        const missing = viewMode === 'construction' && !beforeFiles.length ? ['before'] : [];
+        if (missing.length && !canForcePointRequirements(req)) return sendPointRequirements(req, res, missing);
+        if (beforeFiles.length) {
+            const mediaPolicy = await checkMediaStage({ user: req.user, mode: viewMode, action: 'upload_media', stage: 'before' });
+            if (!mediaPolicy.allowed) return sendPolicyDenial(res, { ...mediaPolicy, code: 'ROLE_MEDIA_DENIED' });
+            const sizeError = beforeFiles.map(getMediaSizeError).find(Boolean);
+            if (sizeError) return res.status(400).json({ error: sizeError });
+        }
+
         const createdAt = new Date();
         const modeFields = buildPointCreateModeFields({ viewMode, color: constructionFields.color });
         const acceptanceWorkload = normalizeAcceptanceWorkload(req.body.acceptance_workload || {});
+        let constructionMaterials;
+        try {
+            constructionMaterials = normalizeConstructionMaterials(req.body.construction_materials);
+        } catch {
+            return res.status(400).json({ error: INVALID_CONSTRUCTION_MATERIALS });
+        }
+        const tagIndex = await getTagIndex();
+        const { tag_ids = [] } = req.body;
+        const region = resolvePointRegionForRequest(req, req.body.region);
+        const tagError = selectionError(tag_ids, tagIndex, region);
+        if (tagError) return res.status(400).json({ error: tagError });
+        const serialId = await allocatePointSerialId(createdAt);
 
+        // 先落整改前附件，再让点位对外可见；失败时回滚暂存记录和文件。
+        if (beforeFiles.length) {
+            pendingPointId = crypto.randomUUID();
+            const mediaRecords = await Promise.all(beforeFiles.map(async file => ({
+                point_id: pendingPointId,
+                filename: file.filename,
+                md5: await calculateFileMD5(file.path),
+                stage: 'before',
+                created_at: createdAt
+            })));
+            await images.insert(mediaRecords);
+        }
         const newPoint = await points.insert({
+            ...(pendingPointId ? { _id: pendingPointId } : {}),
             name,
+            serial_id: serialId,
             color: constructionFields.color,
             urgency: constructionFields.urgency,
             lng: parsedLng,
             lat: parsedLat,
             reporter: req.body.reporter || '',
             remark: req.body.remark || '',
-            region: resolvePointRegionForRequest(req, req.body.region),
+            region,
             creator_id: req.user.id,
             created_at: createdAt,
             completed_at: constructionFields.completed_at,
+            status_changed_at: createdAt,
+            urgency_changed_at: null,
+            status_changed_by: req.user.username || '',
+            acceptance_changed_at: createdAt,
+            acceptance_changed_by: req.user.username || '',
             ...modeFields,
-            acceptance_workload: acceptanceWorkload
+            batch: normalizeBatch(req.body.batch),
+            tag_ids,
+            acceptance_issue: '',
+            acceptance_workload: acceptanceWorkload,
+            construction_materials: constructionMaterials
         });
+        createdPoint = true;
 
         // Log with detailed info
         await addLog(LOG_TYPES.POINT_CREATE, req.user.id, req.user.username, {
-            ip: req.ip,
+            point_id: newPoint._id,
+            region: newPoint.region,
             point_name: name,
             lng: parsedLng,
             lat: parsedLat,
@@ -1158,11 +1861,14 @@ router.post('/', requireRole('normal', 'advanced', 'admin'), requireMutableViewM
             urgency: constructionFields.urgency,
             reporter: req.body.reporter,
             remark: req.body.remark,
-            view_mode: viewMode
+            view_mode: viewMode,
+            ...(beforeFiles.length ? { before_media_count: beforeFiles.length } : {}),
+            ...(missing.length ? { forced_requirements: missing } : {})
         });
 
         res.status(201).json({
             id: newPoint._id,
+            serial_id: newPoint.serial_id || '',
             name: newPoint.name,
             color: newPoint.color,
             urgency: newPoint.urgency,
@@ -1172,25 +1878,66 @@ router.post('/', requireRole('normal', 'advanced', 'admin'), requireMutableViewM
             visible_in_acceptance: newPoint.visible_in_acceptance,
             visible_in_construction: newPoint.visible_in_construction,
             region: newPoint.region,
+            batch: newPoint.batch || '',
+            ...pointTags(newPoint, tagIndex),
+            acceptance_issue: newPoint.acceptance_issue || '',
             acceptance_workload: newPoint.acceptance_workload,
+            construction_materials: newPoint.construction_materials,
             creator_id: newPoint.creator_id,
             created_at: newPoint.created_at,
-            completed_at: normalizeCompletedAtValue(newPoint.completed_at)
+            completed_at: normalizeCompletedAtValue(newPoint.completed_at),
+            status_changed_at: normalizeStatusChangedAt(newPoint.status_changed_at, newPoint.created_at),
+            status_changed_by: newPoint.status_changed_by || '',
+            acceptance_changed_at: normalizeStatusChangedAt(newPoint.acceptance_changed_at, newPoint.created_at),
+            acceptance_changed_by: newPoint.acceptance_changed_by || ''
         });
     } catch (err) {
         res.status(500).json({ error: 'Internal server error' });
+    } finally {
+        if (!createdPoint && beforeFiles.length) {
+            if (pendingPointId) {
+                await images.remove({ point_id: pendingPointId }, { multi: true })
+                    .catch(err => console.error('Failed rolling back point creation media:', err.code));
+            }
+            await discardCreateMedia(beforeFiles);
+        }
     }
 });
 
 
 // Batch import points (advanced user and above)
-router.post('/batch', requireRole('advanced', 'admin'), requireMutableViewMode, async (req, res) => {
+router.post('/batch', requireRole('normal', 'advanced', 'admin'), requireMutableViewMode, async (req, res) => {
     try {
         const viewMode = getRequestedViewMode(req);
         const { points: pointsData } = req.body;
 
         if (!Array.isArray(pointsData) || pointsData.length === 0) {
             return res.status(400).json({ error: 'points must be a non-empty array' });
+        }
+
+        // 逐条按角色字段权限校验：任一条目包含越权字段则整批拒绝，避免“部分静默丢弃”。
+        const importDefaultRegion = getRequestRegionConfig(req.user).default_region;
+        for (let i = 0; i < pointsData.length; i++) {
+            const importPolicy = await checkPointWrite({
+                user: req.user,
+                mode: viewMode,
+                operation: 'create',
+                body: { ...pointsData[i], region: getRegionFromImportedPoint(pointsData[i]) },
+                defaultRegion: importDefaultRegion
+            });
+            if (!importPolicy.allowed) {
+                return res.status(403).json({
+                    error: importPolicy.error,
+                    code: importPolicy.code,
+                    denied_fields: importPolicy.denied_fields,
+                    index: i
+                });
+            }
+        }
+
+        const missing = viewMode === 'construction' ? ['before'] : [];
+        if (missing.length && !canForcePointRequirements(req)) {
+            return sendPointRequirements(req, res, missing, '施工批量导入不包含整改前附件。');
         }
 
         // Get existing points for duplicate check
@@ -1201,7 +1948,7 @@ router.post('/batch', requireRole('advanced', 'admin'), requireMutableViewMode, 
                 .map(p => `${p.lng.toFixed(6)},${p.lat.toFixed(6)}`)
         );
 
-        const imported = [];
+        const importedRegions = [];
         const errors = [];
         const skipped = [];
 
@@ -1245,8 +1992,17 @@ router.post('/batch', requireRole('advanced', 'admin'), requireMutableViewMode, 
                 modeFields.acceptance_status = acceptanceImportFields.acceptance_status;
             }
 
+            const batchValue = viewMode === 'acceptance' ? acceptanceImportFields.batch : p.batch;
+            const acceptanceIssueValue = viewMode === 'acceptance'
+                && modeFields.acceptance_status === 'rectification_required'
+                ? acceptanceImportFields.acceptance_issue
+                : '';
+
+            const serialId = await allocatePointSerialId(createdAt);
+
             const newPoint = await points.insert({
                 name: p.name,
+                serial_id: serialId,
                 color: constructionFields.color,
                 urgency: constructionFields.urgency,
                 lng: parseFloat(p.lng),
@@ -1257,10 +2013,17 @@ router.post('/batch', requireRole('advanced', 'admin'), requireMutableViewMode, 
                 creator_id: req.user.id,
                 created_at: createdAt,
                 completed_at: constructionFields.completed_at,
+                status_changed_at: createdAt,
+                urgency_changed_at: null,
+                status_changed_by: req.user.username || '',
+                acceptance_changed_at: createdAt,
+                acceptance_changed_by: req.user.username || '',
                 ...modeFields,
+                batch: normalizeBatch(batchValue),
+                acceptance_issue: normalizeAcceptanceIssue(acceptanceIssueValue),
                 acceptance_workload: acceptanceImportFields.acceptance_workload
             });
-            imported.push(newPoint._id);
+            importedRegions.push(newPoint.region);
 
             // Add to existing coords to prevent duplicates within same import
             existingCoords.add(coordKey);
@@ -1268,15 +2031,16 @@ router.post('/batch', requireRole('advanced', 'admin'), requireMutableViewMode, 
 
         // Log
         await addLog(LOG_TYPES.POINT_BATCH_IMPORT, req.user.id, req.user.username, {
-            ip: req.ip,
-            imported_count: imported.length,
+            imported_count: importedRegions.length,
             skipped_count: skipped.length,
-            error_count: errors.length
+            error_count: errors.length,
+            region_breakdown: summarizeLogRegions(importedRegions, 'imported_count', { view_mode: viewMode }),
+            ...(missing.length && importedRegions.length ? { forced_requirements: missing } : {})
         });
 
         res.json({
             success: true,
-            imported_count: imported.length,
+            imported_count: importedRegions.length,
             skipped_count: skipped.length,
             skipped,
             errors
@@ -1287,12 +2051,18 @@ router.post('/batch', requireRole('advanced', 'admin'), requireMutableViewMode, 
 });
 
 // Batch delete points (advanced user and above)
-router.delete('/batch', requireRole('advanced', 'admin'), requireMutableViewMode, async (req, res) => {
+router.delete('/batch', requireRole('normal', 'advanced', 'admin'), requireMutableViewMode, async (req, res) => {
     try {
         const { ids } = req.body;
 
         if (!Array.isArray(ids) || ids.length === 0) {
             return res.status(400).json({ error: 'ids must be a non-empty array' });
+        }
+
+        const batchDeleteMode = getRequestedViewMode(req);
+        const deletePolicy = await checkPointDelete({ user: req.user, mode: batchDeleteMode });
+        if (!deletePolicy.allowed) {
+            return sendPolicyDenial(res, deletePolicy);
         }
 
         const targetIds = [...new Set(ids.filter(Boolean))];
@@ -1340,9 +2110,9 @@ router.delete('/batch', requireRole('advanced', 'admin'), requireMutableViewMode
 
         // Log
         await addLog(LOG_TYPES.POINT_BATCH_DELETE, req.user.id, req.user.username, {
-            ip: req.ip,
             deleted_count: deletedCount,
-            requested_count: targetIds.length
+            requested_count: targetIds.length,
+            region_breakdown: summarizeLogRegions(pointsToDelete.map(point => point.region), 'deleted_count')
         });
 
         res.json({ success: true, deleted_count: deletedCount });
@@ -1351,11 +2121,11 @@ router.delete('/batch', requireRole('advanced', 'admin'), requireMutableViewMode
     }
 });
 
-// Batch update point progress and dispatch status (admin only)
-router.put('/batch/status', requireRole('admin'), async (req, res) => {
+// Operational administrators can update selected points, subject to field permissions.
+router.put('/batch/status', requireOperationsAdmin, async (req, res) => {
     try {
         const viewMode = getRequestedViewMode(req);
-        const { ids, color, urgency, acceptance_status } = req.body;
+        const { ids, color, urgency, acceptance_status, batch } = req.body;
 
         if (!Array.isArray(ids) || ids.length === 0) {
             return res.status(400).json({ error: 'ids must be a non-empty array' });
@@ -1364,10 +2134,9 @@ router.put('/batch/status', requireRole('admin'), async (req, res) => {
         const statusInput = {};
         if (viewMode === 'acceptance') {
             const normalizedAcceptanceStatus = normalizeAcceptanceStatusFilter(acceptance_status);
-            if (!normalizedAcceptanceStatus) {
-                return res.status(400).json({ error: 'Invalid acceptance status' });
+            if (normalizedAcceptanceStatus) {
+                statusInput.acceptance_status = normalizedAcceptanceStatus;
             }
-            statusInput.acceptance_status = normalizedAcceptanceStatus;
         } else {
             if (hasBatchStatusValue(color)) {
                 const normalizedColor = normalizeColorValue(color, '');
@@ -1384,10 +2153,33 @@ router.put('/batch/status', requireRole('admin'), async (req, res) => {
                 }
                 statusInput.urgency = normalizedUrgency;
             }
+        }
 
-            if (statusInput.color === undefined && statusInput.urgency === undefined) {
+        // 批量修改批次（验收/施工模式均支持，独立于其他字段）
+        if (hasBatchStatusValue(batch)) {
+            statusInput.batch = String(batch || '').trim();
+        }
+
+        // 至少需要一项要修改的字段
+        if (viewMode === 'acceptance') {
+            if (statusInput.acceptance_status === undefined && statusInput.batch === undefined) {
+                return res.status(400).json({ error: '请至少选择一项要修改的状态或批次' });
+            }
+        } else {
+            if (statusInput.color === undefined && statusInput.urgency === undefined && statusInput.batch === undefined) {
                 return res.status(400).json({ error: 'No status updates provided' });
             }
+        }
+
+        // 字段级权限校验（该路由仍限管理员，此处为纵深防御：按模式逐字段拒绝）
+        const statusPolicy = await checkPointWrite({
+            user: req.user,
+            mode: viewMode,
+            operation: 'update',
+            body: statusInput
+        });
+        if (!statusPolicy.allowed) {
+            return sendPolicyDenial(res, statusPolicy);
         }
 
         const targetIds = [...new Set(ids.filter(Boolean).map(id => String(id)))];
@@ -1397,6 +2189,11 @@ router.put('/batch/status', requireRole('admin'), async (req, res) => {
 
         const now = new Date();
         const updatedIds = [];
+        const colorChanges = [];
+        const urgencyChanges = [];
+        const pending = [];
+        const missing = new Set();
+        let incompleteCount = 0;
 
         for (const id of targetIds) {
             const point = normalizePointRecord(await points.findOne({ _id: id }));
@@ -1404,23 +2201,47 @@ router.put('/batch/status', requireRole('admin'), async (req, res) => {
                 continue;
             }
 
-            const updates = buildBatchStatusUpdates(point, statusInput, viewMode, now);
+            const updates = buildBatchStatusUpdates(point, statusInput, viewMode, now, req.user.username);
             if (Object.keys(updates).length === 0) {
                 continue;
+            }
+            const pointMissing = await getProgressRequirements(point, updates);
+            if (pointMissing.length) {
+                incompleteCount++;
+                pointMissing.forEach(key => missing.add(key));
+            }
+            pending.push({ point, updates });
+        }
+        if (missing.size && !canForcePointRequirements(req)) {
+            return sendPointRequirements(req, res, [...missing], `${incompleteCount} 个点位不符合保存条件：`);
+        }
+        for (const { point, updates } of pending) {
+            if (updates.color !== undefined && updates.color !== point.color) {
+                colorChanges.push({ point_id: point._id, from: point.color, to: updates.color });
+            }
+            if (updates.urgency_changed_at) {
+                urgencyChanges.push({ point_id: point._id, from: resolveUrgencyForColor(point.color, point.urgency), to: updates.urgency });
             }
 
             await points.update({ _id: point._id }, { $set: updates });
             updatedIds.push(point._id);
         }
 
-        await addLog(LOG_TYPES.POINT_BATCH_STATUS_UPDATE, req.user.id, req.user.username, {
-            ip: req.ip,
-            updated_count: updatedIds.length,
-            requested_count: targetIds.length,
+        const statusDetails = {
             view_mode: viewMode,
             color: statusInput.color,
             urgency: statusInput.urgency,
-            acceptance_status: statusInput.acceptance_status
+            acceptance_status: statusInput.acceptance_status,
+            ...(statusInput.batch !== undefined && { batch: statusInput.batch })
+        };
+        await addLog(LOG_TYPES.POINT_BATCH_STATUS_UPDATE, req.user.id, req.user.username, {
+            updated_count: updatedIds.length,
+            requested_count: targetIds.length,
+            ...statusDetails,
+            color_changes: colorChanges,
+            urgency_changes: urgencyChanges,
+            region_breakdown: summarizeLogRegions(pending.map(({ point }) => point.region), 'updated_count', statusDetails),
+            ...(missing.size ? { forced_requirements: [...missing], forced_count: incompleteCount } : {})
         });
 
         res.json({
@@ -1434,8 +2255,64 @@ router.put('/batch/status', requireRole('admin'), async (req, res) => {
     }
 });
 
+// 查询某个批次关联的点位数量（用于删除批次前的迁移提示）
+router.get('/batch/usage', requireSuperAdmin, async (req, res) => {
+    try {
+        const name = normalizeBatch(req.query.name);
+        if (!name) {
+            return res.status(400).json({ error: '批次名不能为空' });
+        }
+        const allPoints = (await points.find({})).map(normalizePointRecord)
+            .filter(point => isPointAccessibleToUser(point, req.user));
+        const count = allPoints.filter(point => normalizeBatch(point.batch) === name).length;
+        res.json({ count });
+    } catch (err) {
+        res.status(500).json({ error: 'Internal server error' });
+    }
+});
+
+// 批量把某个批次的所有点位迁移到另一个批次（用于删除批次时迁移关联点位）
+router.put('/batch/migrate', requireSuperAdmin, async (req, res) => {
+    try {
+        const from = normalizeBatch(req.body.from);
+        const to = normalizeBatch(req.body.to);
+        if (!from) {
+            return res.status(400).json({ error: '源批次不能为空' });
+        }
+
+        const migratePolicy = await checkPointWrite({
+            user: req.user,
+            mode: getRequestedViewMode(req),
+            operation: 'update',
+            body: { batch: to }
+        });
+        if (!migratePolicy.allowed) {
+            return sendPolicyDenial(res, migratePolicy);
+        }
+
+        const allPoints = (await points.find({})).map(normalizePointRecord)
+            .filter(point => isPointAccessibleToUser(point, req.user));
+        const targets = allPoints.filter(point => normalizeBatch(point.batch) === from);
+
+        for (const point of targets) {
+            await points.update({ _id: point._id }, { $set: { batch: to } });
+        }
+
+        await addLog(LOG_TYPES.POINT_BATCH_STATUS_UPDATE, req.user.id, req.user.username, {
+            from_batch: from,
+            to_batch: to,
+            updated_count: targets.length,
+            region_breakdown: summarizeLogRegions(targets.map(point => point.region), 'updated_count', { from_batch: from, to_batch: to })
+        });
+
+        res.json({ success: true, updated_count: targets.length });
+    } catch (err) {
+        res.status(500).json({ error: 'Internal server error' });
+    }
+});
+
 // Update point (advanced user and above)
-router.put('/:id', requireRole('advanced', 'admin'), requireMutableViewMode, async (req, res) => {
+router.put('/:id', requireRole('normal', 'advanced', 'admin'), requireMutableViewMode, async (req, res) => {
     try {
         const viewMode = getRequestedViewMode(req);
         const { id } = req.params;
@@ -1450,6 +2327,20 @@ router.put('/:id', requireRole('advanced', 'admin'), requireMutableViewMode, asy
         if (!isPointAccessibleToUser(point, req.user)) {
             return res.status(404).json({ error: 'Point not found' });
         }
+
+        // 按角色字段权限校验本次修改：越权且值确有变化的字段直接拒绝（不静默丢弃）。
+        const updatePolicy = await checkPointWrite({
+            user: req.user,
+            mode: viewMode,
+            operation: 'update',
+            body: req.body,
+            existingPoint: point,
+            defaultRegion: getRequestRegionConfig(req.user).default_region
+        });
+        if (!updatePolicy.allowed) {
+            return sendPolicyDenial(res, updatePolicy);
+        }
+
         const updates = {};
         if (name !== undefined) updates.name = name;
         if (color !== undefined) {
@@ -1463,16 +2354,44 @@ router.put('/:id', requireRole('advanced', 'admin'), requireMutableViewMode, asy
         if (reporter !== undefined) updates.reporter = reporter;
         if (remark !== undefined) updates.remark = remark;
         if (req.body.acceptance_workload !== undefined) {
-            updates.acceptance_workload = normalizeAcceptanceWorkload(req.body.acceptance_workload);
+            try {
+                updates.acceptance_workload = normalizeAcceptanceWorkload(req.body.acceptance_workload);
+                if (!isDeepStrictEqual(updates.acceptance_workload, point.acceptance_workload)) {
+                    updates.workload_reviewed_normal = false;
+                }
+            } catch {
+                return res.status(400).json({ error: '验收工作量格式不正确，请填写 0 到 9999.999 的数字（最多三位小数）' });
+            }
         }
-        if (req.body.region !== undefined && req.user && req.user.role === 'admin') {
+        if (req.body.construction_materials !== undefined) {
+            try {
+                updates.construction_materials = normalizeConstructionMaterials(req.body.construction_materials);
+            } catch {
+                return res.status(400).json({ error: INVALID_CONSTRUCTION_MATERIALS });
+            }
+        }
+        const updateFields = req.user && req.user.permissions
+            && req.user.permissions[viewMode]?.update?.fields;
+        if (req.body.region !== undefined && req.user
+            && (req.user.role === 'admin' || (Array.isArray(updateFields) && updateFields.includes('region')))) {
             updates.region = normalizePointRegion(req.body.region);
+        }
+        if (req.body.batch !== undefined) {
+            updates.batch = normalizeBatch(req.body.batch);
+        }
+        if (req.body.acceptance_issue !== undefined) {
+            updates.acceptance_issue = normalizeAcceptanceIssue(req.body.acceptance_issue);
         }
 
         const nextColor = updates.color !== undefined ? updates.color : point.color;
+        const previousUrgency = resolveUrgencyForColor(point.color, point.urgency);
         if (color !== undefined || urgency !== undefined) {
             const urgencyInput = urgency !== undefined ? urgency : point.urgency;
             updates.urgency = resolveUrgencyForColor(nextColor, urgencyInput);
+            if (updates.urgency !== previousUrgency) {
+                updates.urgency_changed_at = new Date();
+                updates.urgency_changed_by = req.user.username || '';
+            }
         }
 
         Object.assign(
@@ -1480,20 +2399,58 @@ router.put('/:id', requireRole('advanced', 'admin'), requireMutableViewMode, asy
             buildPointUpdateModeFields(point, { ...req.body, ...updates }, viewMode)
         );
 
+        // 验收状态非"验收需整改"时，清空验收问题
+        if (updates.acceptance_status !== undefined && updates.acceptance_status !== 'rectification_required') {
+            updates.acceptance_issue = '';
+        }
+
         const previousColor = String(point.color || '').trim().toLowerCase();
         const normalizedNextColor = normalizeColorValue(nextColor, '');
+        // 进度状态发生变化时，记录当前状态的进入时间（用于看板"修改时间"）
+        if (normalizedNextColor !== previousColor) {
+            updates.status_changed_at = new Date();
+            updates.status_changed_by = req.user.username || '';
+        }
+        // 验收状态发生变化时，记录验收状态的进入时间
+        if (updates.acceptance_status !== undefined && updates.acceptance_status !== point.acceptance_status) {
+            updates.acceptance_changed_at = new Date();
+            updates.acceptance_changed_by = req.user.username || '';
+            if (viewMode === 'acceptance' && isAcceptanceDecision(point.acceptance_status, updates.acceptance_status)) {
+                updates.accepted_at = updates.acceptance_changed_at;
+            }
+        }
         if (!isCompletedColor(previousColor) && isCompletedColor(normalizedNextColor)) {
             updates.completed_at = new Date();
         } else if (isCompletedColor(previousColor) && !isCompletedColor(normalizedNextColor)) {
             updates.completed_at = null;
         }
 
+        // 同一编辑表单已标记删除的附件不能用于满足进度要求。
+        const pendingDeletes = Array.isArray(req.body.pending_media_delete_ids)
+            ? new Set(req.body.pending_media_delete_ids.filter(id => typeof id === 'string')) : undefined;
+        const missing = await getProgressRequirements(point, updates, pendingDeletes);
+        if (missing.length && !canForcePointRequirements(req)) return sendPointRequirements(req, res, missing);
+
+        const tagIndex = await getTagIndex();
+        if (req.body.tag_ids !== undefined) {
+            if (!isPointVisibleInMode(point, viewMode)) return res.status(404).json({ error: 'Point not found' });
+            const tagError = selectionError(req.body.tag_ids, tagIndex, updates.region ?? point.region);
+            if (tagError) return res.status(400).json({ error: tagError });
+            updates.tag_ids = req.body.tag_ids;
+        } else if (updates.region !== undefined && updates.region !== point.region) {
+            updates.tag_ids = [];
+        }
         if (Object.keys(updates).length > 0) {
-            await points.update({ _id: id }, { $set: updates });
+            const guard = { _id: id };
+            if (updates.tag_ids !== undefined || updates.region !== undefined) {
+                guard.region = storedPoint.region === undefined ? { $exists: false } : storedPoint.region;
+            }
+            if (!await points.update(guard, { $set: updates })) {
+                return res.status(409).json({ error: '点位地域已变化，请刷新后重试' });
+            }
         }
 
         // Track changes for logger
-        const previousUrgency = resolveUrgencyForColor(point.color, point.urgency);
         const updatedPoint = {
             name: updates.name !== undefined ? updates.name : point.name,
             color: updates.color !== undefined ? updates.color : point.color,
@@ -1514,6 +2471,10 @@ router.put('/:id', requireRole('advanced', 'admin'), requireMutableViewMode, asy
                 ? updates.visible_in_construction
                 : point.visible_in_construction,
             region: updates.region !== undefined ? updates.region : point.region,
+            batch: updates.batch !== undefined ? updates.batch : point.batch,
+            acceptance_issue: updates.acceptance_issue !== undefined
+                ? updates.acceptance_issue
+                : point.acceptance_issue,
             acceptance_workload: updates.acceptance_workload !== undefined
                 ? updates.acceptance_workload
                 : point.acceptance_workload,
@@ -1535,15 +2496,37 @@ router.put('/:id', requireRole('advanced', 'admin'), requireMutableViewMode, asy
         if (point.reporter !== updatedPoint.reporter) changes.reporter = { from: point.reporter, to: updatedPoint.reporter };
         if (point.remark !== updatedPoint.remark) changes.remark = { from: point.remark, to: updatedPoint.remark };
         if (point.region !== updatedPoint.region) changes.region = { from: point.region, to: updatedPoint.region };
+        if (point.batch !== updatedPoint.batch) changes.batch = { from: point.batch, to: updatedPoint.batch };
+        if (updates.tag_ids !== undefined) {
+            const before = pointTags(point, tagIndex);
+            const after = pointTags({ ...point, ...updates }, tagIndex);
+            if (before.tag_ids.join(',') !== after.tag_ids.join(',')) {
+                changes.tags = { from: before.tags.map(t => t.name), to: after.tags.map(t => t.name) };
+            }
+        }
+        if (point.acceptance_issue !== updatedPoint.acceptance_issue) {
+            changes.acceptance_issue = { from: point.acceptance_issue, to: updatedPoint.acceptance_issue };
+        }
         if (point.acceptance_status !== updatedPoint.acceptance_status) {
             changes.acceptance_status = { from: point.acceptance_status, to: updatedPoint.acceptance_status };
         }
+        if (JSON.stringify(point.acceptance_workload || {}) !== JSON.stringify(updatedPoint.acceptance_workload || {})) {
+            changes.acceptance_workload = {
+                from: point.acceptance_workload || {},
+                to: updatedPoint.acceptance_workload || {}
+            };
+        }
+        if (updates.construction_materials !== undefined
+            && JSON.stringify(point.construction_materials) !== JSON.stringify(updates.construction_materials)) {
+            changes.construction_materials = { from: point.construction_materials, to: updates.construction_materials };
+        }
 
         await addLog(LOG_TYPES.POINT_UPDATE, req.user.id, req.user.username, {
-            ip: req.ip,
             point_id: id,
             point_name: point.name,
-            changes: changes
+            region: updatedPoint.region,
+            changes: changes,
+            ...(missing.length ? { forced_requirements: missing } : {})
         });
 
         const finalPoint = normalizePointRecord(await points.findOne({ _id: id }));
@@ -1551,6 +2534,7 @@ router.put('/:id', requireRole('advanced', 'admin'), requireMutableViewMode, asy
 
         res.json({
             id: finalPoint._id,
+            serial_id: finalPoint.serial_id || '',
             name: finalPoint.name,
             color: finalPoint.color,
             urgency: resolveUrgencyForColor(finalPoint.color, finalPoint.urgency),
@@ -1560,11 +2544,19 @@ router.put('/:id', requireRole('advanced', 'admin'), requireMutableViewMode, asy
             visible_in_acceptance: finalPoint.visible_in_acceptance,
             visible_in_construction: finalPoint.visible_in_construction,
             region: finalPoint.region,
+            batch: finalPoint.batch || '',
+            ...pointTags(finalPoint, tagIndex),
+            acceptance_issue: finalPoint.acceptance_issue || '',
             acceptance_workload: finalPoint.acceptance_workload,
+            construction_materials: finalPoint.construction_materials,
             creator_id: finalPoint.creator_id,
             creator_name: creator ? creator.username : 'Unknown user',
             created_at: finalPoint.created_at,
-            completed_at: normalizeCompletedAtValue(finalPoint.completed_at)
+            completed_at: normalizeCompletedAtValue(finalPoint.completed_at),
+            status_changed_at: normalizeStatusChangedAt(finalPoint.status_changed_at, finalPoint.created_at),
+            status_changed_by: finalPoint.status_changed_by || '',
+            acceptance_changed_at: normalizeStatusChangedAt(finalPoint.acceptance_changed_at, finalPoint.created_at),
+            acceptance_changed_by: finalPoint.acceptance_changed_by || ''
         });
     } catch (err) {
         res.status(500).json({ error: 'Internal server error' });
@@ -1572,7 +2564,7 @@ router.put('/:id', requireRole('advanced', 'admin'), requireMutableViewMode, asy
 });
 
 // Delete point (advanced user and above)
-router.delete('/:id', requireRole('advanced', 'admin'), requireMutableViewMode, async (req, res) => {
+router.delete('/:id', requireRole('normal', 'advanced', 'admin'), requireMutableViewMode, async (req, res) => {
     try {
         const { id } = req.params;
 
@@ -1582,6 +2574,14 @@ router.delete('/:id', requireRole('advanced', 'admin'), requireMutableViewMode, 
         }
         if (!isPointAccessibleToUser(point, req.user)) {
             return res.status(404).json({ error: 'Point not found' });
+        }
+
+        const deletePointPolicy = await checkPointDelete({
+            user: req.user,
+            mode: getRequestedViewMode(req)
+        });
+        if (!deletePointPolicy.allowed) {
+            return sendPolicyDenial(res, deletePointPolicy);
         }
 
         const deletePermission = await validateDeletePermissionForRequest(req.user, 1);
@@ -1604,7 +2604,8 @@ router.delete('/:id', requireRole('advanced', 'admin'), requireMutableViewMode, 
 
         // Log with detailed info
         await addLog(LOG_TYPES.POINT_DELETE, req.user.id, req.user.username, {
-            ip: req.ip,
+            point_id: id,
+            region: point.region,
             point_name: point.name,
             lng: point.lng,
             lat: point.lat,
@@ -1631,8 +2632,32 @@ function calculateFileMD5(filePath) {
     });
 }
 
-// Upload image for point (normal user and above)
-router.post('/:id/images', requireRole('normal', 'advanced', 'admin'), requireMutableViewMode, handleSingleMediaUpload, async (req, res) => {
+// The single NeDB process must serialize the capacity check with the insert.
+// A capture also has one immutable destination even across simultaneous requests.
+const mediaWrites = new Map();
+async function serializeUpload(key, action) {
+    const prior = mediaWrites.get(key) || Promise.resolve();
+    const task = prior.catch(() => {}).then(action);
+    mediaWrites.set(key, task);
+    try { return await task; }
+    finally { if (mediaWrites.get(key) === task) mediaWrites.delete(key); }
+}
+
+router.post('/:id/images', requireRole('normal', 'advanced', 'admin'), handleSingleMediaUpload, requireMediaMutationPermission, async (req, res, next) => {
+        const capture = req.get('X-Capture-Id');
+        if (capture !== undefined && (!UUID.test(capture) ||
+            !normalizeMediaStage(req.body.stage || req.query.stage, null) ||
+            !['construction', 'acceptance'].includes(req.query.view_mode || req.body.view_mode))) {
+            cleanupUploadedFile(req);
+            return res.status(400).json({ error: '拍摄标识、模式或照片分区无效' });
+        }
+        const key = capture && JSON.stringify([req.user.id, capture.toLowerCase()]);
+        const save = () => serializeUpload(`point:${req.params.id}`, () => savePointMedia(req, res, key));
+        try { return await (key ? serializeUpload(`capture:${key}`, save) : save()); }
+        catch (error) { next(error); }
+    });
+
+async function savePointMedia(req, res, captureKey) {
     try {
         const { id } = req.params;
         const stage = normalizeMediaStage((req.body && req.body.stage) || req.query.stage);
@@ -1648,6 +2673,35 @@ router.post('/:id/images', requireRole('normal', 'advanced', 'admin'), requireMu
             return res.status(404).json({ error: 'Point not found' });
         }
 
+        // "遗留问题整改"仅在验收模式允许添加（任何进度均可）
+        if (stage === 'rectification' && getRequestedViewMode(req) !== 'acceptance') {
+            if (req.file && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+            return res.status(400).json({ error: '仅验收模式可添加遗留问题整改' });
+        }
+
+        const mode = getRequestedViewMode(req);
+        if (captureKey) {
+            if (!isPointVisibleInMode(point, mode) || req.user.must_change_password) {
+                cleanupUploadedFile(req);
+                return res.status(403).json({ error: '当前无法在该模式上传点位照片' });
+            }
+            if (!req.file) return res.status(400).json({ error: '缺少水印照片' });
+            const prior = await images.findOne({ capture_key: captureKey });
+            if (prior) {
+                const matches = prior.point_id === id && prior.stage === stage && prior.capture_mode === mode
+                    && prior.md5 === await calculateFileMD5(req.file.path);
+                cleanupUploadedFile(req);
+                if (!matches) return res.status(409).json({ error: '本次拍摄已用于其他照片或分区' });
+                if (!fs.existsSync(path.join(__dirname, '../public/uploads', prior.filename))) {
+                    return res.status(409).json({ error: '原照片文件不存在，请联系管理员' });
+                }
+                return res.json({ id: prior._id, filename: prior.filename, stage });
+            }
+            if (await recycleBin.findOne({ 'media.capture_key': captureKey })) {
+                cleanupUploadedFile(req);
+                return res.status(409).json({ error: '照片已被删除，不能自动恢复' });
+            }
+        }
         // Check image count limit
         const pointImages = await images.find({ point_id: id });
         const stageImageCount = countPointMediaByStage(pointImages, stage);
@@ -1665,19 +2719,16 @@ router.post('/:id/images', requireRole('normal', 'advanced', 'admin'), requireMu
             return res.status(400).json({ error: 'No uploaded file found' });
         }
 
-        const isVideo = isVideoUploadFile(req.file);
-        const maxSize = isVideo ? MAX_VIDEO_SIZE_BYTES : MAX_IMAGE_SIZE_BYTES;
-        const maxSizeMB = isVideo ? MAX_VIDEO_SIZE_MB : MAX_IMAGE_SIZE_MB;
-        if (req.file.size > maxSize) {
+        const sizeError = getMediaSizeError(req.file);
+        if (sizeError) {
             if (req.file.path && fs.existsSync(req.file.path)) {
                 fs.unlinkSync(req.file.path);
             }
             return res.status(400).json({
-                error: `${isVideo ? 'Video' : 'Image'} size must be <= ${maxSizeMB}MB`
+                error: sizeError
             });
         }
 
-        // Calculate MD5 of the new file        // Calculate MD5 of the new file
         // Calculate MD5 of the new file
         const md5 = await calculateFileMD5(req.file.path);
         let filename = req.file.filename;
@@ -1696,6 +2747,7 @@ router.post('/:id/images', requireRole('normal', 'advanced', 'admin'), requireMu
         }
 
         const newImage = await images.insert({
+            ...(captureKey && { capture_key: captureKey, capture_mode: mode }),
             point_id: id,
             filename: filename,
             md5: md5,
@@ -1710,9 +2762,9 @@ router.post('/:id/images', requireRole('normal', 'advanced', 'admin'), requireMu
 
         // Log media upload
         await addLog(LOG_TYPES.MEDIA_UPLOAD, req.user.id, req.user.username, {
-            ip: req.ip,
             point_name: point.name,
             point_id: id,
+            region: point.region,
             media_type: mediaType,
             media_stage: stage,
             filename: filename,
@@ -1733,10 +2785,10 @@ router.post('/:id/images', requireRole('normal', 'advanced', 'admin'), requireMu
         // 不泄露内部错误详情，防止信息泄露
         res.status(500).json({ error: '文件上传失败，请重试' });
     }
-});
+}
 
 // Delete image from point (advanced user and above)
-router.delete('/:id/images/:imageId', requireRole('advanced', 'admin'), requireMutableViewMode, async (req, res) => {
+router.delete('/:id/images/:imageId', requireRole('normal', 'advanced', 'admin'), async (req, res) => {
     try {
         const { id, imageId } = req.params;
 
@@ -1750,21 +2802,38 @@ router.delete('/:id/images/:imageId', requireRole('advanced', 'admin'), requireM
             return res.status(404).json({ error: 'Point not found' });
         }
 
+        // 验收模式下仅管理员可删媒体；例外："遗留问题整改"(rectification) 允许高级用户删除
+        const viewMode = getRequestedViewMode(req);
+        const stage = normalizeMediaStage(image.stage);
+        const deleteMediaPolicy = await checkMediaStage({
+            user: req.user,
+            mode: viewMode,
+            action: 'delete_media',
+            stage
+        });
+        if (!deleteMediaPolicy.allowed) {
+            return sendPolicyDenial(res, { ...deleteMediaPolicy, code: 'ROLE_MEDIA_DENIED' });
+        }
+
         await recycleBin.insert(buildMediaRecycleEntry(image, point, req.user));
-        await images.remove({ _id: imageId });
+        const removed = await images.remove({ _id: imageId });
+        if (removed === 0) return res.status(404).json({ error: 'Media not found' });
 
         // Determine media type for logging
         const ext = path.extname(image.filename).slice(1).toLowerCase();
-        const videoExts = ['mp4', 'webm', 'mov', 'avi', 'mkv'];
-        const mediaType = videoExts.includes(ext) ? 'Video' : 'Image';
+        const mediaType = ALLOWED_VIDEO_EXTENSIONS.has(ext) ? 'Video' : 'Image';
+        if (viewMode === 'acceptance' && stage === 'rectification' && ALLOWED_IMAGE_EXTENSIONS.has(ext)) {
+            await points.update({ _id: id }, { $max: { rectified_at: new Date() } });
+        }
 
         // Log media delete
         await addLog(LOG_TYPES.MEDIA_DELETE, req.user.id, req.user.username, {
-            ip: req.ip,
             point_name: point ? point.name : 'Unknown point',
             point_id: id,
+            region: point.region,
             media_type: mediaType,
-            media_stage: normalizeMediaStage(image.stage),
+            media_stage: stage,
+            view_mode: viewMode,
             filename: image.filename
         });
 
@@ -1775,3 +2844,4 @@ router.delete('/:id/images/:imageId', requireRole('advanced', 'admin'), requireM
 });
 
 module.exports = router;
+module.exports.listPoints = listPoints;

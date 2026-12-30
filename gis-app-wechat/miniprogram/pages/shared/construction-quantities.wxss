@@ -1,0 +1,49 @@
+.quantity-overlay {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 100;
+  background: rgba(0, 0, 0, 0.48);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28rpx;
+}
+.quantity-dialog {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 680rpx;
+  background: #fff;
+  color: #192433;
+  border-radius: 24rpx;
+  padding: 24rpx;
+}
+.quantity-title { font-size: 34rpx; font-weight: 600; margin-bottom: 20rpx; }
+.quantity-body { height: 48vh; }
+.quantity-heading { font-weight: 600; padding: 12rpx 0; }
+.quantity-divider { border-top: 1px solid #d7dfe9; margin-top: 20rpx; padding-top: 20rpx; }
+.quantity-field { display: flex; align-items: center; gap: 12rpx; padding: 8rpx 0; font-size: 27rpx; }
+.quantity-field text { flex: 1; }
+.quantity-field input {
+  flex: none;
+  width: 138rpx;
+  padding: 12rpx;
+  text-align: right;
+  background: #f4f7fb;
+  border-radius: 12rpx;
+}
+.quantity-error { color: #ac2424; font-size: 26rpx; margin-top: 14rpx; }
+.quantity-skip, .quantity-save { margin-top: 16rpx; }
+.issue-editor { display: flex; align-items: flex-start; gap: 12rpx; margin-top: 10rpx; }
+.issue-editor textarea {
+  flex: 1;
+  width: 0;
+  min-height: 112rpx;
+  padding: 12rpx;
+  background: #f4f7fb;
+  border-radius: 12rpx;
+  font-size: 28rpx;
+}
+.issue-editor button { flex-shrink: 0; }

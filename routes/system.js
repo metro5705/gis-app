@@ -42,7 +42,8 @@ function buildMobileConfig(settings, version, now) {
             amap: settings.amap,
             marker_colors: settings.marker_colors,
             marker_rules: settings.marker_rules,
-            map_display: settings.map_display
+            map_display: settings.map_display,
+            batches: settings.batches || []
         }
     };
 }

@@ -1,9 +1,9 @@
 {
-  "version_name": "0.0.8",
-  "version_code": 8,
-  "apk_file": "gis-app-android-0.0.8.apk",
-  "sha256": "705461d2375569b7471c8e1c3d1cb31b768e25bfa922c69b5b59ccc0ac7d74c5",
-  "size_bytes": 39126219,
-  "release_notes": "修复首次安装启动时误报登录已失效，优化公开配置与登录前初始化。",
-  "published_at": "2026-08-12T14:06:48.019Z"
+  "version_name": "0.3.6",
+  "version_code": 36,
+  "apk_file": "gis-app-android-0.3.6.apk",
+  "sha256": "939363630ea84f5decfdd5751a3d887487493f48ed5a881b291d67587233a9e8",
+  "size_bytes": 39668820,
+  "release_notes": "水印拍照支持切换前后摄像头，适用于独立拍摄、点位详情和新建点位。验收看板新增分批施工费、异常点位和材料统计，材料可按批次及多个完工月份筛选。",
+  "published_at": "2026-12-27T00:15:28.133Z"
 }

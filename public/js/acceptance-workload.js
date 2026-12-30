@@ -37,22 +37,52 @@
         { key: 'cement_encasement_m3', label: '水泥包封（立方米）' },
         { key: 'steel_pipe_protection_m', label: '钢管保护（米）' },
         { key: 'slope_repair_m3', label: '护坡修整（立方米）' },
-        { key: 'relocate_cross_connect_box_count', label: '搬迁光交箱（座）' }
+        { key: 'relocate_cross_connect_box_count', label: '搬迁光交箱（座）' },
+        { key: 'highway_cable_laying_km', label: '高速敷设光缆光缆(公里)' },
+        { key: 'highway_duct_cable_removal_recovery_km', label: '高速管道光缆拆除回收(公里)' }
     ];
+    const byKey = new Map(fields.map(field => [field.key, field]));
 
-    function isValidAcceptanceWorkloadValue(value) {
+    function isIntegerUnit(field) {
+        return field && (field.decimal === false || /[（(][根个处芯座][）)]/.test(field.label));
+    }
+
+    function isValidAcceptanceWorkloadValue(value, key) {
         if (value === '' || value === null || value === undefined) {
             return true;
         }
 
         const text = String(value).trim();
-        if (!/^\d+(\.\d{1,3})?$/.test(text)) {
-            return false;
+        if (isIntegerUnit(byKey.get(key))) {
+            return /^\d+$/.test(text) && Number(text) > 0 && Number(text) <= 9999;
         }
-
-        return Number(text) <= 9999.999;
+        return /^\d+(\.\d{1,3})?$/.test(text) && Number(text) <= 9999.999;
     }
 
+    // 地图填写、点位编辑和看板复核使用相同的输入提示和校验。
+    function attributes(field, initial) {
+        if (!isIntegerUnit(field)) {
+            return 'type="number" inputmode="decimal" min="0" max="9999.999" step="0.001"';
+        }
+        // 旧数据可能有 0 或小数，不能让浏览器拦截未修改的原值。
+        const legacy = initial != null && initial !== '' && !(Number.isInteger(Number(initial)) && Number(initial) > 0);
+        const bounds = legacy ? 'min="0" step="any"' : 'min="1" step="1"';
+        return `type="number" inputmode="numeric" ${bounds} max="9999" placeholder="正整数"`;
+    }
+
+    function check(input) {
+        const key = input.dataset.key || input.name;
+        const field = byKey.get(key);
+        const validate = field ? isValidAcceptanceWorkloadValue : window.ConstructionMaterialConfig.isValidQuantity;
+        const valid = !input.validity.badInput && (input.value === input.defaultValue || validate(input.value.trim(), key));
+        const message = input.inputMode === 'decimal'
+            ? '请输入 0 到 9999.999 之间的数，最多三位小数'
+            : '请输入 1 到 9999 之间的正整数';
+        input.setCustomValidity(valid ? '' : message);
+        return valid;
+    }
+
+    window.QuantityInput = { attributes, check };
     window.AcceptanceWorkloadConfig = {
         fields,
         isValidAcceptanceWorkloadValue

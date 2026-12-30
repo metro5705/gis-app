@@ -6,27 +6,39 @@ const { JWT_SECRET, AUTH_COOKIE_NAME } = require('../middleware/auth');
 const { addLog, LOG_TYPES } = require('./logs');
 const { normalizeUserRegionConfig } = require('../lib/region-access');
 const { validatePassword, isSamePasswordText, shouldRequirePasswordChange } = require('../lib/password-policy');
+const { parseUserAgent } = require('../lib/user-agent');
+const { detectPlatform, getLoginUpgrade } = require('../lib/mobile-login-versions');
+const { effectiveRole } = require('../lib/admin-access');
 
 const router = express.Router();
 
-// Cookie 有效期与 JWT 一致（7 天）
+// Web / 小程序保持 7 天。原生会话固定 48 小时，不随活动续期。
+const MOBILE_TTL = 48 * 60 * 60;
 const COOKIE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const isProduction = process.env.NODE_ENV === 'production';
 
-function buildAuthCookieOptions() {
+// 只有真正走 HTTPS 时才给 cookie 加 Secure。生产环境若通过 http://IP:3000 直连回退，
+// 浏览器会直接丢弃 Secure cookie，导致 /uploads 图片/视频全部 401。
+// server.js 已设置 trust proxy = loopback，nginx 也转发了 X-Forwarded-Proto: https，
+// 所以经域名反向代理访问时 req.protocol 仍为 https，Secure 保持不变。
+function isSecureRequest(req) {
+    return isProduction && Boolean(req && req.protocol === 'https');
+}
+
+function buildAuthCookieOptions(req, maxAge = COOKIE_MAX_AGE_MS) {
     return {
-        httpOnly: true,        // 防止 JS 读取，防 XSS 窃取
-        secure: isProduction,  // 生产环境仅 HTTPS 传输
-        sameSite: 'lax',       // 防 CSRF，允许同站导航携带
-        path: '/',             // 全站有效（uploads 在根路径下）
-        maxAge: COOKIE_MAX_AGE_MS
+        httpOnly: true,          // 防止 JS 读取，防 XSS 窃取
+        secure: isSecureRequest(req), // HTTPS 时仅加密传输；http 直连回退时不加 Secure
+        sameSite: 'lax',         // 防 CSRF，允许同站导航携带
+        path: '/',               // 全站有效（uploads 在根路径下）
+        maxAge
     };
 }
 
-function clearAuthCookieOptions() {
+function clearAuthCookieOptions(req) {
     return {
         httpOnly: true,
-        secure: isProduction,
+        secure: isSecureRequest(req),
         sameSite: 'lax',
         path: '/'
     };
@@ -47,6 +59,9 @@ router.post('/login', async (req, res) => {
             return res.status(401).json({ error: '用户名或密码错误' });
         }
 
+        const upgrade = await getLoginUpgrade(req.headers);
+        if (upgrade) return res.status(426).json(upgrade);
+
         const mustChangePassword = shouldRequirePasswordChange(user);
         const lastLoginAt = new Date();
         await users.update({ _id: user._id }, {
@@ -57,20 +72,33 @@ router.post('/login', async (req, res) => {
         });
         const regionConfig = normalizeUserRegionConfig(user);
 
-        const token = jwt.sign({ userId: user._id, tokenVersion: user.tokenVersion || 0 }, JWT_SECRET, { expiresIn: '7d' });
+        const platform = detectPlatform(req.headers);
+        const lifetime = platform ? MOBILE_TTL : COOKIE_MAX_AGE_MS / 1000;
+        const issued = Math.floor(lastLoginAt.getTime() / 1000);
+        const claims = { userId: user._id, tokenVersion: user.tokenVersion || 0, iat: issued };
+        if (platform) claims.mobile = { platform, version: (req.headers['x-client-version'] || '').trim() };
+        const token = jwt.sign(claims, JWT_SECRET, { expiresIn: lifetime });
 
-        // Record login log
-        await addLog(LOG_TYPES.LOGIN, user._id, user.username, { ip: req.ip });
+        // Record login log（仅登录记录 IP，并附带操作系统与浏览器/客户端版本）
+        const uaInfo = parseUserAgent(req.headers['user-agent']);
+        await addLog(LOG_TYPES.LOGIN, user._id, user.username, {
+            region: regionConfig.default_region,
+            ip: req.ip,
+            os: uaInfo.os,
+            browser: uaInfo.browser,
+            client_version: req.headers['x-client-version'] || undefined
+        });
 
         // 设置 HttpOnly cookie，供静态资源（/uploads 图片/视频）鉴权使用
-        res.cookie(AUTH_COOKIE_NAME, token, buildAuthCookieOptions());
+        res.cookie(AUTH_COOKIE_NAME, token, buildAuthCookieOptions(req, lifetime * 1000));
 
         res.json({
             token,
+            ...(platform && { expires_at: new Date((issued + lifetime) * 1000).toISOString() }),
             user: {
                 id: user._id,
                 username: user.username,
-                role: user.role,
+                role: effectiveRole(user),
                 regions: regionConfig.regions,
                 default_region: regionConfig.default_region,
                 must_change_password: mustChangePassword,
@@ -139,7 +167,7 @@ router.post('/logout', async (req, res) => {
         const nextTokenVersion = ((user && user.tokenVersion) || 0) + 1;
         await users.update({ _id: req.user.id }, { $set: { tokenVersion: nextTokenVersion } });
         // 清除静态资源鉴权 cookie
-        res.clearCookie(AUTH_COOKIE_NAME, clearAuthCookieOptions());
+        res.clearCookie(AUTH_COOKIE_NAME, clearAuthCookieOptions(req));
         res.json({ success: true });
     } catch (err) {
         res.status(500).json({ error: '服务器错误' });
@@ -147,3 +175,5 @@ router.post('/logout', async (req, res) => {
 });
 
 module.exports = router;
+// 供测试/排障直接校验 cookie 属性，不影响路由行为
+module.exports.cookieOptions = { buildAuthCookieOptions, clearAuthCookieOptions, isSecureRequest };

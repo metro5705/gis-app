@@ -75,17 +75,11 @@ PORT=8080 npm start
 
 局域网手机访问时，请使用服务器的实际局域网 IP，例如 `http://192.168.1.20:3000`，并在防火墙中允许对应 TCP 端口。可通过 `GET /api/health` 检查连通性。
 
-## iOS 客户端
+## 发布内容与敏感文件
 
-原生 iOS 工程位于 [`gis-app-ios/`](gis-app-ios/README.md)，App 名称为“隐患管理”。客户端设置页可填写 HTTP/HTTPS、服务器 IP 或域名及端口；手机与服务器需处于同一网络，不能使用 `localhost` 代替服务器 IP。HTTP 仅用于受信任局域网，生产环境应使用 HTTPS。
+本仓库只保存 Web/服务端源码和必要的前端资源，不包含数据库、用户上传文件、运行日志、环境配置、API 密钥、签名文件或本地凭据。Android/iOS 原生工程不在本仓库维护；Android 安装包只作为 GitHub Release 附件发布。
 
-## 默认账户
-
-| 用户名 | 密码 | 角色 |
-|--------|------|------|
-| admin | admin123 | 管理员 |
-
-> ⚠️ 请在首次登录后修改默认密码
+请在部署环境通过环境变量或服务器本地的 `.env/config.env` 配置密钥和管理员密码，不要把真实凭据写入源码或文档。
 
 ## 项目结构
 
@@ -95,7 +89,6 @@ gis-app/
 ├── package.json        # 项目配置
 ├── db/                 # 数据库模块
 │   └── database.js     # 数据库初始化
-├── data/               # NeDB 数据文件
 ├── middleware/         # 中间件
 │   └── auth.js         # 认证中间件
 ├── routes/             # API 路由
@@ -113,7 +106,7 @@ gis-app/
     │   ├── app.js      # 主应用逻辑
     │   ├── api.js      # API 封装
     │   └── admin.js    # 后台逻辑
-    └── uploads/        # 上传文件目录
+    └── downloads/      # 发布元数据；APK 通过 GitHub Release 分发
 ```
 
 ## API 接口
@@ -130,13 +123,13 @@ gis-app/
 
 ## 发布 Android 客户端更新
 
-Android 客户端以 `versionCode` 判断是否有新版本，只有服务器清单中的版本码大于已安装版本码时才会提示更新。发布时先在 `gis-app-android/app/build.gradle.kts` 中同时提高 `versionCode` 和 `versionName`，完成测试并生成 APK，然后在 Web 项目根目录执行：
+Android 客户端以 `versionCode` 判断是否有新版本，只有服务器清单中的版本码大于已安装版本码时才会提示更新。原生工程不随本仓库上传；生成并签名 APK 后，将最新 APK 上传到对应的 GitHub Release，并同步更新部署环境中的 `public/downloads/android/latest.json`。
 
 ```powershell
-npm run publish:android -- .\gis-app-android\app\build\outputs\apk\release\app-release.apk 0.0.6 6 "本次更新说明"
+npm run publish:android -- /path/to/app-release.apk 0.3.6 36 "本次更新说明"
 ```
 
-该命令会把 APK 复制到 `public/downloads/android/`，计算 SHA-256 与文件大小，并原子更新 `latest.json`。随后重启或重新部署 Web 服务即可；请确认部署过程包含该目录，并优先使用 HTTPS。不要只修改 `versionName`，每次发布必须递增 `versionCode`。所有后续 APK 还必须使用与首个已安装版本相同的签名证书，否则 Android 会拒绝覆盖安装；正式部署应使用固定保管的 release 签名，而不是在不同机器上临时生成签名。
+该命令会计算 SHA-256 与文件大小，并原子更新 `latest.json`。随后重新部署 Web 服务即可；请确认下载地址和 Release 附件使用同一个 APK，优先使用 HTTPS。不要只修改 `versionName`，每次发布必须递增 `versionCode`。所有后续 APK 还必须使用与首个已安装版本相同的签名证书，否则 Android 会拒绝覆盖安装；正式部署应使用固定保管的 release 签名，而不是在不同机器上临时生成签名。
 - `GET /api/points` - 获取点位列表（支持 color 筛选）
 - `GET /api/points/:id` - 获取点位详情
 - `POST /api/points` - 创建点位

@@ -1,0 +1,6 @@
+page{background:#f2f2f7;color:#17171b;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;font-size:30rpx}
+button::after{border:0}.screen-padding{padding:28rpx 32rpx calc(36rpx + env(safe-area-inset-bottom))}
+.ios-large{font-size:62rpx;font-weight:700;line-height:1.15;letter-spacing:-1rpx}.section-label{margin:36rpx 24rpx 12rpx;color:#68686f;font-size:25rpx}
+.grouped{border-radius:24rpx;background:#fff;overflow:hidden}.group-line{padding:0 28rpx;min-height:94rpx;display:flex;align-items:center;justify-content:space-between;gap:18rpx}.group-line+.group-line{border-top:1rpx solid #e7e7ed}
+.group-caption{padding:20rpx 24rpx;color:#68686f;font-size:25rpx;line-height:1.5}.muted-text{color:#696970}.link-text{color:#005cbd}.danger-text{color:#bc231f}.error-box{color:#99201b;background:#ffebe9;border-radius:16rpx;padding:20rpx 24rpx;font-size:27rpx;line-height:1.5;margin:22rpx 0;overflow-wrap:anywhere}
+.ios-button{display:flex;align-items:center;justify-content:center;margin:0;border-radius:18rpx;min-height:92rpx;padding:0 20rpx;background:#0064cc;color:white;font-weight:600;font-size:32rpx;line-height:1.3}.ios-button[disabled]{background:#e1e2e8;color:#727278}.group-button{margin:0;border-radius:0;background:#fff;display:flex;justify-content:flex-start;text-align:left;font-size:30rpx;line-height:1.25;width:100%;box-sizing:border-box}

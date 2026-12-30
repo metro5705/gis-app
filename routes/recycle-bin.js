@@ -6,7 +6,11 @@ const {
     images: defaultImages,
     recycleBin: defaultRecycleBin
 } = require('../db/database');
-const { requireRole } = require('../middleware/auth');
+const { requireOperationsAdmin } = require('../middleware/auth');
+const { isSuperAdmin } = require('../lib/admin-access');
+const { scopeConsoleRegions, matchesConsoleRegion } = require('../lib/console-region-scope');
+const { canUserAccessPointRegion } = require('../lib/region-access');
+const { FIELD_DEFINITIONS, checkPointWrite, checkMediaStage } = require('../lib/role-permissions');
 const {
     RECYCLE_ITEM_TYPES,
     getRecycleItemFilenames,
@@ -31,6 +35,38 @@ function createRecycleBinRouter(options = {}) {
     const fileSystem = options.fileSystem || fs;
     const router = express.Router();
 
+    function legacyMediaPointId(item) {
+        if (item.point?.region || item.item_type !== RECYCLE_ITEM_TYPES.MEDIA) return null;
+        return item.media?.point_id || item.point?._id;
+    }
+
+    async function resolveItemRegions(items) {
+        const ids = [...new Set(items.map(legacyMediaPointId).filter(Boolean))];
+        const regions = new Map();
+        if (ids.length) {
+            for (const point of await points.find({ _id: { $in: ids } })) {
+                if (point.region) regions.set(point._id, point.region);
+            }
+            // The parent may also be in the recycle bin. Keep unresolvable
+            // media unassigned rather than classifying by deleter or name.
+            const missingIds = ids.filter(id => !regions.has(id));
+            if (missingIds.length) {
+                const snapshots = await recycleBin.find({
+                    item_type: RECYCLE_ITEM_TYPES.POINT, 'point._id': { $in: missingIds }
+                }).sort({ deleted_at: -1 });
+                for (const { point } of snapshots) {
+                    if (point.region && !regions.has(point._id)) regions.set(point._id, point.region);
+                }
+            }
+        }
+        return items.map(item => item.point?.region || regions.get(legacyMediaPointId(item)) || '');
+    }
+
+    async function canManageItems(req, items) {
+        return req.consoleRegions === null || (await resolveItemRegions(items))
+            .every(region => matchesConsoleRegion(req.consoleRegions, region));
+    }
+
     function missingMediaFiles(item) {
         return getRecycleItemFilenames(item).filter(filename => {
             const filePath = safeUploadPath(uploadsDir, filename);
@@ -43,6 +79,25 @@ function createRecycleBinRouter(options = {}) {
         if (!removed) {
             throw new Error('Recycle item disappeared during the operation');
         }
+    }
+
+    async function canRestore(user, item) {
+        if (isSuperAdmin(user)) return true;
+        const restoresPoint = item.item_type === RECYCLE_ITEM_TYPES.POINT;
+        const point = restoresPoint ? item.point : await points.findOne({ _id: item.media?.point_id });
+        if (!point || point.region !== user.default_region || !canUserAccessPointRegion(user, point.region)) return false;
+        const mode = point.visible_in_construction === false ? 'acceptance' : 'construction';
+        if (restoresPoint) {
+            const body = Object.fromEntries(FIELD_DEFINITIONS.filter(field => field.operations.includes('create'))
+                .map(({ key }) => [key, point[key]]));
+            const policy = await checkPointWrite({ user, mode, operation: 'create', body, defaultRegion: user.default_region });
+            if (!policy.allowed) return false;
+        }
+        for (const media of getRecycleItemMedia(item)) {
+            const policy = await checkMediaStage({ user, mode, action: 'upload_media', stage: media.stage || 'before' });
+            if (!policy.allowed) return false;
+        }
+        return true;
     }
 
     async function restorePoint(item) {
@@ -158,26 +213,43 @@ function createRecycleBinRouter(options = {}) {
         }
     }
 
-    router.get('/', requireRole('admin'), async (req, res) => {
+    router.get('/', requireOperationsAdmin, scopeConsoleRegions, async (req, res) => {
         try {
             const requestedType = String(req.query.type || '').trim().toLowerCase();
+            const search = String(req.query.q || '').trim().toLowerCase();
             const query = Object.values(RECYCLE_ITEM_TYPES).includes(requestedType)
                 ? { item_type: requestedType }
                 : {};
-            const items = await recycleBin.find(query).sort({ deleted_at: -1 });
-            res.json({ items: items.map(serializeRecycleItem) });
+            const entries = await recycleBin.find(query).sort({ deleted_at: -1 });
+            const regions = await resolveItemRegions(entries);
+            let items = entries.flatMap((entry, i) => {
+                const region = regions[i];
+                if (!matchesConsoleRegion(req.consoleRegions, region)) return [];
+                return [{ ...serializeRecycleItem(entry), ...(region && { region }) }];
+            });
+
+            // 关键字搜索：匹配点位名称 / 删除人 / 文件名
+            if (search) {
+                items = items.filter(item => [item.point_name, item.deleted_by_username, item.filename]
+                    .some(value => String(value || '').toLowerCase().includes(search)));
+            }
+
+            res.json({ items });
         } catch (error) {
             res.status(500).json({ error: '加载回收站失败' });
         }
     });
 
-    router.post('/:id/restore', requireRole('admin'), async (req, res) => {
+    router.post('/:id/restore', requireOperationsAdmin, scopeConsoleRegions, async (req, res) => {
         try {
             const item = await recycleBin.findOne({ _id: req.params.id });
             if (!item) {
                 return res.status(404).json({ error: '回收站项目不存在' });
             }
 
+            if (!await canManageItems(req, [item]) || !await canRestore(req.user, item)) {
+                return res.status(403).json({ error: '当前角色无权还原此项目' });
+            }
             if (item.item_type === RECYCLE_ITEM_TYPES.POINT) {
                 await restorePoint(item);
             } else if (item.item_type === RECYCLE_ITEM_TYPES.MEDIA) {
@@ -192,7 +264,7 @@ function createRecycleBinRouter(options = {}) {
         }
     });
 
-    router.delete('/batch', requireRole('admin'), async (req, res) => {
+    router.delete('/batch', requireOperationsAdmin, scopeConsoleRegions, async (req, res) => {
         const ids = Array.isArray(req.body && req.body.ids)
             ? [...new Set(req.body.ids.map(id => String(id || '').trim()).filter(Boolean))]
             : [];
@@ -213,6 +285,9 @@ function createRecycleBinRouter(options = {}) {
                 items.push(item);
             }
 
+            if (!await canManageItems(req, items)) {
+                return res.status(403).json({ error: '无权永久删除其他地域的项目' });
+            }
             await permanentlyDeleteItems(items);
             res.json({ success: true, deleted_count: items.length });
         } catch (error) {
@@ -220,13 +295,16 @@ function createRecycleBinRouter(options = {}) {
         }
     });
 
-    router.delete('/:id', requireRole('admin'), async (req, res) => {
+    router.delete('/:id', requireOperationsAdmin, scopeConsoleRegions, async (req, res) => {
         try {
             const item = await recycleBin.findOne({ _id: req.params.id });
             if (!item) {
                 return res.status(404).json({ error: '回收站项目不存在' });
             }
 
+            if (!await canManageItems(req, [item])) {
+                return res.status(403).json({ error: '无权永久删除其他地域的项目' });
+            }
             await permanentlyDeleteItems([item]);
             res.json({ success: true });
         } catch (error) {

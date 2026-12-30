@@ -8,7 +8,7 @@ const logsRoute = fs.readFileSync(path.join(__dirname, '..', 'routes', 'logs.js'
 
 test('batch status route is admin-only and accepts selected point ids', () => {
     assert.match(pointsRoute, /router\.put\('\/batch\/status',\s*requireRole\('admin'\)/);
-    assert.match(pointsRoute, /const \{\s*ids,\s*color,\s*urgency,\s*acceptance_status\s*\} = req\.body/);
+    assert.match(pointsRoute, /const \{\s*ids,\s*color,\s*urgency,\s*acceptance_status/);
     assert.match(pointsRoute, /ids must be a non-empty array/);
 });
 

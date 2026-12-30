@@ -1,0 +1,134 @@
+<view class="page">
+  <view wx:if="{{loading}}" class="state">
+    <view class="spinner"></view>
+    <text class="state-detail">正在加载点位…</text>
+  </view>
+
+  <view wx:elif="{{error}}" class="state error">
+    <text class="state-title">无法加载点位</text>
+    <text class="state-detail">{{error}}</text>
+    <button class="btn ghost small" bindtap="onRetry">重试</button>
+  </view>
+
+  <block wx:elif="{{point}}">
+    <view class="hero">
+      <view class="hero-head">
+        <text class="hero-title">{{point.name}}</text>
+        <view wx:if="{{actionItems.length}}" class="more-btn" bindtap="onActions">操作</view>
+      </view>
+      <view class="status-row {{canEditProgress ? 'editable' : ''}}" bindtap="onStatusTap">
+        <view class="status-dot" style="background: {{statusColor}}"></view>
+        <text class="status-label">{{statusLabel}}</text>
+        <text wx:if="{{canEditProgress}}" class="status-edit">修改</text>
+      </view>
+    </view>
+
+    <view class="card info-card">
+      <view wx:for="{{detailRows}}" wx:key="label" class="info-row">
+        <text class="info-label">{{item.label}}</text>
+        <text class="info-value">{{item.value}}</text>
+      </view>
+      <view wx:if="{{canEditAcceptanceIssue}}">
+        <text class="info-label">验收问题</text>
+        <view class="issue-editor">
+          <textarea value="{{issueDraft}}" placeholder="填写验收问题" aria-label="验收问题" maxlength="2000"
+            bindinput="onAcceptanceIssueInput" disabled="{{issueSaving}}" />
+          <button class="btn small primary" bindtap="saveAcceptanceIssue" loading="{{issueSaving}}"
+            disabled="{{issueSaving || !issueChanged}}">保存</button>
+        </view>
+      </view>
+    </view>
+
+    <view wx:if="{{workloadEntries.length}}" class="card">
+      <view class="section-title">验收工作量</view>
+      <view wx:for="{{workloadEntries}}" wx:key="key" class="info-row workload-row">
+        <text class="info-label">{{item.label}}</text>
+        <text class="info-value numeric">{{item.valueText}}</text>
+      </view>
+    </view>
+
+    <view wx:if="{{hasCoordinates}}" class="map-actions">
+      <button class="btn primary" bindtap="onOpenMap">在地图上查看</button>
+      <button class="btn ghost" bindtap="onNavigate">导航到这里</button>
+    </view>
+
+    <view wx:if="{{operationError}}" class="banner error" bindtap="onDismissError">
+      <text class="banner-text">{{operationError}}</text>
+      <text class="banner-close">×</text>
+    </view>
+
+    <view wx:if="{{uploadItems.length}}" class="card uploads">
+      <view class="section-head">
+        <text class="section-title">上传队列</text>
+        <text wx:if="{{hasFailedUploads}}" class="link" bindtap="onRetryUploads">重试失败项</text>
+      </view>
+      <view wx:for="{{uploadItems}}" wx:key="id" class="upload-row">
+        <text class="upload-name">{{item.name}}</text>
+        <text class="upload-state state-{{item.state}}">{{item.stateText}}</text>
+      </view>
+    </view>
+
+    <view wx:for="{{mediaSections}}" wx:for-item="section" wx:key="stage" class="section">
+      <view class="section-head">
+        <text class="section-title">{{section.title}}</text>
+        <text class="section-count">{{section.count}}</text>
+      </view>
+
+      <view wx:if="{{section.items.length}}" class="media-grid">
+        <view
+          wx:for="{{section.items}}"
+          wx:for-item="media"
+          wx:key="id"
+          class="media-card {{media.isVideo ? 'video' : ''}}"
+          data-stage="{{section.stage}}"
+          data-id="{{media.id}}"
+          bindtap="onPreviewMedia"
+        >
+          <image
+            wx:if="{{!media.isVideo && media.localPath}}"
+            class="media-thumb"
+            src="{{media.localPath}}"
+            mode="aspectFill"
+          ></image>
+          <view wx:elif="{{media.isVideo}}" class="media-placeholder">
+            <text class="play-icon">▶</text>
+            <text class="media-name">{{media.filename}}</text>
+          </view>
+          <view wx:else class="media-placeholder">
+            <text class="media-muted">{{media.loadFailed ? '加载失败' : '加载中…'}}</text>
+          </view>
+          <view
+            wx:if="{{section.canDelete}}"
+            class="media-delete"
+            data-stage="{{section.stage}}"
+            data-id="{{media.id}}"
+            catchtap="onDeleteMedia"
+          >×</view>
+        </view>
+      </view>
+
+      <view wx:else class="empty-media">暂无媒体</view>
+
+      <button
+        wx:if="{{section.showAdd}}"
+        class="btn dashed add-media"
+        data-stage="{{section.stage}}"
+        bindtap="onAddMedia"
+      >＋ 添加媒体</button>
+      <text wx:elif="{{section.canUpload}}" class="limit-text">{{section.limitText}}</text>
+    </view>
+  </block>
+
+  <include src="../shared/construction-quantities.wxml" />
+  <view wx:if="{{videoVisible}}" class="video-mask" bindtap="onCloseVideo">
+    <video
+      class="video-player"
+      src="{{videoSrc}}"
+      autoplay
+      controls
+      object-fit="contain"
+      catchtap="noop"
+    ></video>
+    <cover-view class="video-close" catchtap="onCloseVideo">关闭</cover-view>
+  </view>
+</view>

@@ -15,11 +15,13 @@
     "express": "^4.18.2",
     "express-rate-limit": "^8.2.1",
     "helmet": "^8.1.0",
-    "jimp": "^0.22.12",
+    "jpeg-js": "0.4.4",
     "jsonwebtoken": "^9.0.2",
-    "jsqr": "^1.4.0",
     "multer": "^1.4.5-lts.1",
     "nedb-promises": "^6.2.3",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
+  },
+  "devDependencies": {
+    "pngjs": "7.0.0"
   }
 }

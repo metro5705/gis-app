@@ -6,7 +6,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>GIS点位管理系统</title>
   <meta name="description" content="基于高德地图的 GIS 点位管理系统">
-  <link rel="stylesheet" href="css/style.css?v=20260731a">
+  <link rel="stylesheet" href="css/style.css?v=0.3.6-web2">
+  <link rel="stylesheet" href="css/point-tags.css?v=0.3.3-web1">
 </head>
 
 <body>
@@ -28,7 +29,20 @@
   <a href="admin.html" class="admin-link" id="adminLink" style="display: none;">控制台</a>
 
   <div class="map-top-actions">
-    <button class="mode-toggle-btn" id="modeToggleBtn" type="button" style="display: none;">施工模式</button>
+    <select class="mode-toggle-btn" id="modeToggleBtn" aria-label="地图模式" style="display: none;">
+      <option value="construction">施工模式</option>
+      <option value="acceptance">验收模式</option>
+      <option value="watermark">水印照片</option>
+    </select>
+    <button class="theme-toggle-btn satellite-toggle-btn" id="satelliteToggleBtn" type="button"
+      aria-pressed="false" aria-label="切换卫星地图" title="切换卫星地图">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <polygon points="12 2 2 7 12 12 22 7 12 2" />
+        <polyline points="2 12 12 17 22 12" />
+        <polyline points="2 17 12 22 22 17" />
+      </svg>
+    </button>
     <button class="theme-toggle theme-toggle-btn" id="themeToggle" title="切换主题">
       <svg class="sun-icon" viewBox="0 0 24 24" fill="currentColor">
         <path
@@ -46,10 +60,31 @@
   <div class="zoom-indicator" id="zoomIndicator"><span class="zoom-value">缩放 -</span><span class="zoom-label-mode">加载中</span></div>
 
   <div class="control-bar">
+    <div class="watermark-controls">
+      <form id="watermarkSearchForm" class="search-section watermark-search" role="search" aria-label="水印点位搜索">
+        <div class="search-container">
+          <input id="watermarkSearchInput" type="text" inputmode="search" aria-label="按备注搜索水印点位"
+            placeholder="按备注搜索水印点位" autocomplete="off" aria-controls="watermarkSearchResults">
+          <button id="watermarkSearchBtn" type="submit" aria-label="搜索水印点位" title="搜索水印点位">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path
+                d="M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z" />
+            </svg>
+          </button>
+        </div>
+        <div id="watermarkSearchResults" class="search-results" role="region" aria-label="水印点位搜索结果" hidden></div>
+      </form>
+      <div id="watermarkOwnerFilter" hidden>
+        <span class="divider" aria-hidden="true"></span>
+        <label class="control-label" for="watermarkOwner">拍摄者</label>
+        <select id="watermarkOwner" class="watermark-control-button" disabled><option value="">全部</option></select>
+      </div>
+      <span id="watermarkMapStatus" role="status"></span>
+    </div>
     <div class="control-section control-main">
       <div class="search-section">
         <div class="search-container">
-          <input type="text" id="searchInput" placeholder="搜索点位名称 / 进度 / 派单状态..." autocomplete="off">
+          <input type="text" id="searchInput" placeholder="搜索名称 / 标签 / 进度 / 派单状态" autocomplete="off">
           <button id="searchBtn" type="button">
             <svg viewBox="0 0 24 24" fill="currentColor">
               <path
@@ -60,6 +95,7 @@
         <div class="search-results" id="searchResults" style="display: none;"></div>
       </div>
 
+      <div id="tagFilterButtons" class="point-tag-filter" hidden></div>
       <div class="divider"></div>
 
       <div class="filter-stack">
@@ -72,6 +108,10 @@
           <span class="control-label filter-title">派单状态</span>
           <span class="mobile-filter-row-label">派单状态</span>
           <div class="urgency-filter-buttons urgency-filters" id="urgencyFilterButtons"></div>
+        </div>
+        <div class="filter-row mobile-filter-row mobile-batch-row" id="batchFilterRow" style="display: none;">
+          <span class="batch-filter-divider" id="batchFilterDivider" aria-hidden="true"></span>
+          <div class="batch-filter-buttons urgency-filters" id="batchFilterButtons"></div>
         </div>
       </div>
     </div>
@@ -90,9 +130,21 @@
         </svg>
         水印照片
       </button>
-      <input type="file" id="watermarkImageInput" accept="image/*" style="display: none;">
+      <input type="file" id="watermarkImageInput" accept="image/jpeg,image/png,image/webp" style="display: none;">
     </div>
   </div>
+
+  <dialog id="watermarkGallery" aria-labelledby="watermarkGalleryTitle">
+    <div class="modal-header">
+      <h2 id="watermarkGalleryTitle">水印照片</h2>
+      <button type="button" class="watermark-gallery-close" aria-label="关闭">×</button>
+    </div>
+    <div class="watermark-gallery-body">
+      <p id="watermarkGalleryStatus" role="status"></p>
+      <ul id="watermarkGalleryPhotos"></ul>
+      <button type="button" class="action-btn" id="watermarkMorePhotos" hidden>加载更多</button>
+    </div>
+  </dialog>
 
   <div class="modal" id="loginModal">
     <div class="modal-content">
@@ -165,6 +217,23 @@
             <option value="minor" selected>待派单</option>
           </select>
         </div>
+        <div class="form-group acceptance-only" id="pointBatchGroup" style="display: none;">
+          <label for="pointBatch">批次</label>
+          <select id="pointBatch"></select>
+        </div>
+        <div class="form-group" id="pointRegionGroup" hidden>
+          <label for="pointRegion">点位地域</label>
+          <select id="pointRegion" disabled></select>
+          <p class="hint">变更地域后，原地域的标签将不再关联此点位。</p>
+        </div>
+        <div class="form-group" id="pointTagGroup" role="group" aria-labelledby="pointTagLabel">
+          <span id="pointTagLabel">标签</span>
+          <div id="pointTagPicker"></div>
+        </div>
+        <div class="form-group acceptance-only" id="pointAcceptanceIssueGroup" style="display: none;">
+          <label for="pointAcceptanceIssue">验收问题</label>
+          <textarea id="pointAcceptanceIssue" rows="3" maxlength="2000" placeholder="请填写验收需整改的问题说明"></textarea>
+        </div>
         <div class="form-group">
           <label for="pointLng">经度</label>
           <input type="number" id="pointLng" step="0.000001" min="-180" max="180" required>
@@ -227,6 +296,16 @@
           </div>
         </div>
 
+        <div id="pointQuantitySections" hidden>
+          <section class="form-group" aria-labelledby="pointWorkloadHeading">
+            <h3 class="quantity-section-title" id="pointWorkloadHeading">验收工作量</h3>
+            <div class="acceptance-workload-form" id="pointWorkloadFields"></div>
+          </section>
+          <section class="form-group material-quantity-section" aria-labelledby="pointMaterialHeading">
+            <h3 class="quantity-section-title" id="pointMaterialHeading">施工材料</h3>
+            <div class="acceptance-workload-form" id="pointMaterialFields"></div>
+          </section>
+        </div>
         <div class="form-actions">
           <button type="button" class="cancel-btn" id="pointCancelBtn">取消</button>
           <button type="submit" class="submit-btn" id="pointSubmitBtn">保存</button>
@@ -239,6 +318,7 @@
     <div class="floating-window detail-window">
       <div class="window-header">
         <h2 class="detail-name">点位详情</h2>
+        <div class="detail-tags point-tags" aria-label="标签"></div>
         <div class="window-actions">
           <button type="button" class="window-nav-btn">导航</button>
           <button type="button" class="window-close-btn">&times;</button>
@@ -252,6 +332,11 @@
           </label>
           <div class="detail-workload-action acceptance-only" style="display: none;">
             <button type="button" class="workload-open-btn">验收工作量填写</button>
+            <dl class="detail-workload-list" aria-label="验收工作量"></dl>
+            <div class="detail-row detail-construction-fee-row">
+              <span class="detail-label">隐患施工费</span>
+              <span class="detail-value detail-construction-fee"></span>
+            </div>
           </div>
           <div class="detail-row">
             <span class="detail-label">经度</span>
@@ -264,6 +349,18 @@
           <div class="detail-row">
             <span class="detail-label">进度</span>
             <span class="detail-value detail-color"></span>
+          </div>
+          <div class="detail-row detail-batch-row acceptance-only" style="display: none;">
+            <span class="detail-label">批次</span>
+            <span class="detail-value detail-batch"></span>
+          </div>
+          <div class="detail-row detail-acceptance-issue-row" style="display: none;">
+            <span class="detail-label">验收问题</span>
+            <span class="detail-value detail-acceptance-issue"></span>
+            <form class="detail-acceptance-issue-form" hidden>
+              <textarea aria-label="验收问题" rows="3" maxlength="2000" placeholder="填写验收问题"></textarea>
+              <button class="action-btn" type="submit">保存</button>
+            </form>
           </div>
           <div class="detail-row detail-urgency-row">
             <span class="detail-label">派单状态</span>
@@ -318,6 +415,17 @@
               </div>
             </div>
           </div>
+          <div class="detail-images detail-media-section acceptance-only" data-stage="rectification" style="display: none;">
+            <span class="detail-label">遗留问题整改</span>
+            <div class="images-grid"></div>
+            <div class="image-upload" style="display: none;">
+              <input type="file" class="image-input" data-stage="rectification" multiple accept="image/*,video/*" style="display: none;">
+              <div class="media-upload-actions">
+                <button class="upload-btn upload-image-btn" type="button">上传遗留问题整改（最多9个）</button>
+                <button class="upload-btn clipboard-image-btn" type="button">从剪贴板添加</button>
+              </div>
+            </div>
+          </div>
           <div class="detail-actions" style="display: none;">
             <button class="action-btn edit-btn">编辑点位</button>
             <button class="action-btn delete-btn">删除点位</button>
@@ -350,31 +458,56 @@
     </div>
   </div>
 
-  <div class="modal" id="acceptanceWorkloadModal">
-    <div class="modal-content acceptance-workload-modal">
+  <dialog class="acceptance-workload-dialog" id="acceptanceIssueModal" aria-labelledby="acceptanceIssueTitle">
+    <form class="modal-content acceptance-workload-modal">
       <div class="modal-header">
-        <h2>验收工作量填写</h2>
-        <button class="close-btn" data-modal="acceptanceWorkloadModal">&times;</button>
+        <h2 id="acceptanceIssueTitle">验收需整改</h2>
+      </div>
+      <div class="acceptance-workload-body form-group">
+        <label for="acceptanceIssueInput">验收问题（必填）</label>
+        <textarea id="acceptanceIssueInput" rows="4" maxlength="2000" required autofocus placeholder="请说明需要整改的问题"></textarea>
+      </div>
+      <div class="acceptance-workload-actions">
+        <button type="button" class="cancel-btn" id="acceptanceIssueCancelBtn">取消</button>
+        <button type="submit" class="submit-btn" id="acceptanceIssueSaveBtn" disabled>确认修改</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="acceptance-workload-dialog" id="acceptanceWorkloadModal" aria-labelledby="acceptanceWorkloadTitle">
+    <form class="modal-content acceptance-workload-modal">
+      <div class="modal-header">
+        <h2 id="acceptanceWorkloadTitle" tabindex="-1">验收工作量填写</h2>
+        <button type="button" class="close-btn" id="acceptanceWorkloadCloseBtn" aria-label="关闭">&times;</button>
       </div>
       <div class="acceptance-workload-body">
         <div class="acceptance-workload-form" id="acceptanceWorkloadForm"></div>
+        <section class="material-quantity-section" id="constructionMaterialDialog" aria-labelledby="constructionMaterialDialogTitle" hidden>
+          <h3 class="quantity-section-title" id="constructionMaterialDialogTitle">施工材料</h3>
+          <div class="acceptance-workload-form" id="constructionMaterialDialogForm"></div>
+        </section>
+        <button type="button" class="cancel-btn acceptance-workload-skip" id="acceptanceWorkloadSkipBtn" hidden>跳过</button>
       </div>
+      <p class="acceptance-workload-note" id="acceptanceWorkloadStatus" role="status" hidden></p>
       <div class="acceptance-workload-actions">
-        <button type="button" class="cancel-btn" id="acceptanceWorkloadCancelBtn">取消</button>
-        <button type="button" class="submit-btn" id="acceptanceWorkloadSaveBtn">保存</button>
+        <button type="button" class="cancel-btn" id="acceptanceWorkloadCancelBtn" autofocus>取消</button>
+        <button type="submit" class="submit-btn" id="acceptanceWorkloadSaveBtn">保存</button>
       </div>
-    </div>
-  </div>
+    </form>
+  </dialog>
 
   <input type="file" id="imageInput" style="display: none;">
 
     <div class="toast-container" id="toast"></div>
 
-  <script src="js/view-mode.js?v=20260410a"></script>
-  <script src="js/acceptance-workload.js?v=20260410a"></script>
-  <script src="js/api.js?v=20260812a"></script>
-  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
-  <script src="js/app.js?v=20260812a"></script>
+  <script src="js/view-mode.js?v=20261205-map-return"></script>
+  <script src="js/map-return-state.js?v=20261216-tags"></script>
+  <script src="js/acceptance-workload.js?v=0.3.6-web2"></script>
+  <script src="js/construction-materials.js?v=0.3.6-web2"></script>
+  <script src="js/api.js?v=0.3.6-web1"></script>
+  <script src="js/point-tags.js?v=0.3.3-web1"></script>
+  <script src="js/watermark-map.js?v=20261210-owner-privacy"></script>
+  <script src="js/app.js?v=0.3.6-web2"></script>
 </body>
 
 </html>

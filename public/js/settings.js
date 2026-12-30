@@ -55,11 +55,13 @@
         zoom_indicator_visible: true,
         label_hide_zoom_threshold: 11,
         viewport_culling_threshold: 150,
-        always_show_labels: false
+        always_show_labels: false,
+        default_zoom: 12
     };
     const MAP_DISPLAY_LIMITS = {
         label_hide_zoom_threshold: { min: 3, max: 20 },
-        viewport_culling_threshold: { min: 0, max: 5000 }
+        viewport_culling_threshold: { min: 0, max: 5000 },
+        default_zoom: { min: 3, max: 20 }
     };
 
     function clampInt(value, fallback, limit) {
@@ -97,14 +99,6 @@
 </svg>`;
     }
 
-    function formatUpdatedInfo(settings) {
-        if (!settings || !settings.updated_at) return '';
-        const date = new Date(settings.updated_at);
-        if (Number.isNaN(date.getTime())) return '';
-        const time = date.toLocaleString('zh-CN');
-        const user = settings.updated_by || '未知';
-        return `最近更新：${time} · ${user}`;
-    }
 
     const SettingsPanel = {
         state: {
@@ -112,7 +106,9 @@
             settings: null,
             editingColors: {},
             editingRules: [],
-            editingMapDisplay: {}
+            editingMapDisplay: {},
+            editingBatches: [],
+            pendingBatchDelete: null
         },
 
         init() {
@@ -144,6 +140,35 @@
             if (resetMapDisplayBtn) {
                 resetMapDisplayBtn.addEventListener('click', () => this.handleMapDisplayReset());
             }
+            const addBatchBtn = document.getElementById('addBatchBtn');
+            if (addBatchBtn) {
+                addBatchBtn.addEventListener('click', () => this.handleBatchAdd());
+            }
+            const saveBatchesBtn = document.getElementById('saveBatchesBtn');
+            if (saveBatchesBtn) {
+                saveBatchesBtn.addEventListener('click', () => this.handleBatchesSave());
+            }
+            this.bindBatchesListEvents();
+
+            const batchMigrateYesBtn = document.getElementById('batchMigrateYesBtn');
+            if (batchMigrateYesBtn) {
+                batchMigrateYesBtn.addEventListener('click', () => this.openBatchMigrateTarget());
+            }
+            const batchMigrateNoBtn = document.getElementById('batchMigrateNoBtn');
+            if (batchMigrateNoBtn) {
+                batchMigrateNoBtn.addEventListener('click', () => this.cancelBatchMigration());
+            }
+            const batchMigrateTargetConfirmBtn = document.getElementById('batchMigrateTargetConfirmBtn');
+            if (batchMigrateTargetConfirmBtn) {
+                batchMigrateTargetConfirmBtn.addEventListener('click', () => this.confirmBatchMigrate());
+            }
+            const batchMigrateTargetCancelBtn = document.getElementById('batchMigrateTargetCancelBtn');
+            if (batchMigrateTargetCancelBtn) {
+                batchMigrateTargetCancelBtn.addEventListener('click', () => {
+                    this.pendingBatchDelete = null;
+                    hideModal('batchMigrateTargetModal');
+                });
+            }
 
         },
 
@@ -154,6 +179,7 @@
                 this.state.editingColors = JSON.parse(JSON.stringify(data.marker_colors || DEFAULT_MARKER_COLORS));
                 this.state.editingRules = JSON.parse(JSON.stringify(data.marker_rules || []));
                 this.state.editingMapDisplay = this.normalizeMapDisplay(data.map_display);
+                this.state.editingBatches = Array.isArray(data.batches) ? [...data.batches] : [];
                 this.state.loaded = true;
                 this.renderAll();
             } catch (err) {
@@ -175,7 +201,12 @@
                     DEFAULT_MAP_DISPLAY.viewport_culling_threshold,
                     MAP_DISPLAY_LIMITS.viewport_culling_threshold
                 ),
-                always_show_labels: !!src.always_show_labels
+                always_show_labels: !!src.always_show_labels,
+                default_zoom: clampInt(
+                    src.default_zoom,
+                    DEFAULT_MAP_DISPLAY.default_zoom,
+                    MAP_DISPLAY_LIMITS.default_zoom
+                )
             };
         },
 
@@ -184,8 +215,7 @@
             this.renderMarkerColors();
             this.renderMarkerRules();
             this.renderMapDisplay();
-            const info = document.getElementById('settingsUpdatedInfo');
-            if (info) info.textContent = formatUpdatedInfo(this.state.settings);
+            this.renderBatches();
         },
 
         renderAmapSection() {
@@ -505,8 +535,6 @@
                 const result = await api.updateAmapSettings(payload);
                 this.state.settings = result.settings;
                 this.renderAmapSection();
-                const info = document.getElementById('settingsUpdatedInfo');
-                if (info) info.textContent = formatUpdatedInfo(result.settings);
                 showToast('API 配置已保存到 .env/config.env', 'success');
             } catch (err) {
                 showToast('保存失败: ' + (err.message || '未知错误'), 'error');
@@ -539,8 +567,6 @@
                 this.state.editingColors = JSON.parse(JSON.stringify(result.settings.marker_colors));
                 this.renderMarkerColors();
                 this.refreshRulePreviews();
-                const info = document.getElementById('settingsUpdatedInfo');
-                if (info) info.textContent = formatUpdatedInfo(result.settings);
                 showToast('图标颜色已保存并生效', 'success');
             } catch (err) {
                 showToast('保存失败: ' + (err.message || '未知错误'), 'error');
@@ -555,8 +581,6 @@
                 this.state.settings = result.settings;
                 this.state.editingRules = JSON.parse(JSON.stringify(result.settings.marker_rules));
                 this.renderMarkerRules();
-                const info = document.getElementById('settingsUpdatedInfo');
-                if (info) info.textContent = formatUpdatedInfo(result.settings);
                 showToast('匹配规则已保存', 'success');
             } catch (err) {
                 showToast('保存失败: ' + (err.message || '未知错误'), 'error');
@@ -596,10 +620,12 @@
             const alwaysCheckbox = document.getElementById('mapDisplayAlwaysShowLabels');
             const thresholdInput = document.getElementById('mapDisplayLabelThreshold');
             const cullingInput = document.getElementById('mapDisplayCullingThreshold');
+            const defaultZoomInput = document.getElementById('mapDisplayDefaultZoom');
             if (visCheckbox) visCheckbox.checked = !!cfg.zoom_indicator_visible;
             if (alwaysCheckbox) alwaysCheckbox.checked = !!cfg.always_show_labels;
             if (thresholdInput) thresholdInput.value = cfg.label_hide_zoom_threshold;
             if (cullingInput) cullingInput.value = cfg.viewport_culling_threshold;
+            if (defaultZoomInput) defaultZoomInput.value = cfg.default_zoom;
         },
 
         collectMapDisplayFromForm() {
@@ -607,6 +633,7 @@
             const alwaysCheckbox = document.getElementById('mapDisplayAlwaysShowLabels');
             const thresholdInput = document.getElementById('mapDisplayLabelThreshold');
             const cullingInput = document.getElementById('mapDisplayCullingThreshold');
+            const defaultZoomInput = document.getElementById('mapDisplayDefaultZoom');
             return {
                 zoom_indicator_visible: visCheckbox ? !!visCheckbox.checked : true,
                 always_show_labels: alwaysCheckbox ? !!alwaysCheckbox.checked : false,
@@ -619,6 +646,11 @@
                     cullingInput ? cullingInput.value : DEFAULT_MAP_DISPLAY.viewport_culling_threshold,
                     DEFAULT_MAP_DISPLAY.viewport_culling_threshold,
                     MAP_DISPLAY_LIMITS.viewport_culling_threshold
+                ),
+                default_zoom: clampInt(
+                    defaultZoomInput ? defaultZoomInput.value : DEFAULT_MAP_DISPLAY.default_zoom,
+                    DEFAULT_MAP_DISPLAY.default_zoom,
+                    MAP_DISPLAY_LIMITS.default_zoom
                 )
             };
         },
@@ -637,9 +669,228 @@
                 this.state.settings = result.settings;
                 this.state.editingMapDisplay = this.normalizeMapDisplay(result.settings.map_display);
                 this.renderMapDisplay();
-                const info = document.getElementById('settingsUpdatedInfo');
-                if (info) info.textContent = formatUpdatedInfo(result.settings);
                 showToast('地图显示配置已保存，刷新地图页后生效', 'success');
+            } catch (err) {
+                showToast('保存失败: ' + (err.message || '未知错误'), 'error');
+            }
+        },
+
+        renderBatches() {
+            const list = document.getElementById('batchesList');
+            if (!list) return;
+            const batches = this.state.editingBatches || [];
+            if (batches.length === 0) {
+                list.innerHTML = '<p class="hint">暂无批次，点击"添加批次"新增。</p>';
+            } else {
+                list.innerHTML = batches.map((name, idx) => `
+                    <div class="batch-chip" data-index="${idx}">
+                        <span class="batch-drag-handle" title="长按拖拽排序">⠿</span>
+                        <input type="text" class="batch-input" data-index="${idx}" value="${escapeHtml(name)}" placeholder="批次名称" maxlength="40">
+                        <button type="button" class="batch-delete" data-index="${idx}" title="删除批次" aria-label="删除批次">×</button>
+                    </div>
+                `).join('');
+            }
+            this.bindBatchesListEvents();
+            this.bindBatchDragSort();
+        },
+
+        bindBatchesListEvents() {
+            const list = document.getElementById('batchesList');
+            if (!list) return;
+            list.querySelectorAll('.batch-input').forEach(input => {
+                input.addEventListener('input', () => {
+                    const idx = Number(input.dataset.index);
+                    this.state.editingBatches[idx] = input.value;
+                });
+            });
+            list.querySelectorAll('.batch-delete').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const idx = Number(btn.dataset.index);
+                    this.handleBatchDelete(idx);
+                });
+            });
+        },
+
+        bindBatchDragSort() {
+            const list = document.getElementById('batchesList');
+            if (!list) return;
+            list.querySelectorAll('.batch-drag-handle').forEach(handle => {
+                handle.addEventListener('pointerdown', (e) => {
+                    e.preventDefault();
+                    const chip = handle.closest('.batch-chip');
+                    if (!chip) return;
+                    const fromIndex = Number(chip.dataset.index);
+                    let started = false;
+                    let ghost = null;
+                    const startX = e.clientX;
+                    const startY = e.clientY;
+
+                    const moveGhost = (ev) => {
+                        if (!ghost) return;
+                        ghost.style.left = `${ev.clientX - chip.offsetWidth / 2}px`;
+                        ghost.style.top = `${ev.clientY - 22}px`;
+                    };
+
+                    const highlightTarget = (ev) => {
+                        list.querySelectorAll('.batch-chip').forEach(c => c.classList.remove('drag-over'));
+                        const target = document.elementFromPoint(ev.clientX, ev.clientY);
+                        const targetChip = target ? target.closest('.batch-chip') : null;
+                        if (targetChip && targetChip !== chip) targetChip.classList.add('drag-over');
+                    };
+
+                    const cleanup = () => {
+                        clearTimeout(timer);
+                        chip.classList.remove('dragging');
+                        list.querySelectorAll('.batch-chip').forEach(c => c.classList.remove('drag-over'));
+                        if (ghost) ghost.remove();
+                        window.removeEventListener('pointermove', onMove);
+                        window.removeEventListener('pointerup', onUp);
+                        window.removeEventListener('pointercancel', onUp);
+                    };
+
+                    const onMove = (ev) => {
+                        if (!started) {
+                            if (Math.abs(ev.clientX - startX) > 8 || Math.abs(ev.clientY - startY) > 8) {
+                                cleanup();
+                            }
+                            return;
+                        }
+                        moveGhost(ev);
+                        highlightTarget(ev);
+                    };
+
+                    const onUp = (ev) => {
+                        if (started) {
+                            const target = document.elementFromPoint(ev.clientX, ev.clientY);
+                            const targetChip = target ? target.closest('.batch-chip') : null;
+                            if (targetChip && targetChip !== chip) {
+                                const toIndex = Number(targetChip.dataset.index);
+                                const batches = [...(this.state.editingBatches || [])];
+                                const [moved] = batches.splice(fromIndex, 1);
+                                batches.splice(toIndex, 0, moved);
+                                this.state.editingBatches = batches;
+                                this.renderBatches();
+                            }
+                        }
+                        cleanup();
+                    };
+
+                    const timer = setTimeout(() => {
+                        started = true;
+                        chip.classList.add('dragging');
+                        ghost = chip.cloneNode(true);
+                        ghost.classList.add('batch-chip-ghost');
+                        ghost.style.width = `${chip.offsetWidth}px`;
+                        document.body.appendChild(ghost);
+                        moveGhost(e);
+                    }, 400);
+
+                    window.addEventListener('pointermove', onMove);
+                    window.addEventListener('pointerup', onUp);
+                    window.addEventListener('pointercancel', onUp);
+                });
+            });
+        },
+
+        async handleBatchDelete(idx) {
+            const batches = this.state.editingBatches || [];
+            const name = String(batches[idx] || '').trim();
+            if (!name) {
+                this.removeBatchAtIndex(idx);
+                return;
+            }
+            try {
+                const usage = await api.getBatchUsage(name);
+                const count = Number(usage.count) || 0;
+                if (count > 0) {
+                    this.state.pendingBatchDelete = { idx, name, count };
+                    const text = document.getElementById('batchMigrateConfirmText');
+                    if (text) {
+                        text.textContent = `批次「${name}」关联了 ${count} 个点位。是否将这些点位关联到其它条目？`;
+                    }
+                    showModal('batchMigrateConfirmModal');
+                } else {
+                    this.removeBatchAtIndex(idx);
+                }
+            } catch (err) {
+                showToast('查询批次关联失败: ' + (err.message || '未知错误'), 'error');
+            }
+        },
+
+        removeBatchAtIndex(idx) {
+            const batches = [...(this.state.editingBatches || [])];
+            batches.splice(idx, 1);
+            this.state.editingBatches = batches;
+            this.renderBatches();
+        },
+
+        openBatchMigrateTarget() {
+            const pending = this.state.pendingBatchDelete;
+            if (!pending) return;
+            hideModal('batchMigrateConfirmModal');
+            const remaining = (this.state.editingBatches || [])
+                .map(name => String(name || '').trim())
+                .filter(name => name && name !== pending.name);
+            const select = document.getElementById('batchMigrateTargetSelect');
+            if (select) {
+                select.innerHTML = [
+                    '<option value="">未指定批次</option>',
+                    ...remaining.map(name => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`)
+                ].join('');
+            }
+            const hint = document.getElementById('batchMigrateTargetHint');
+            if (hint) {
+                hint.textContent = `将「${pending.name}」关联的 ${pending.count} 个点位迁移到：`;
+            }
+            showModal('batchMigrateTargetModal');
+        },
+
+        async confirmBatchMigrate() {
+            const pending = this.state.pendingBatchDelete;
+            if (!pending) return;
+            const select = document.getElementById('batchMigrateTargetSelect');
+            const target = select ? select.value : '';
+            try {
+                await api.migrateBatch(pending.name, target);
+                this.state.pendingBatchDelete = null;
+                hideModal('batchMigrateTargetModal');
+                this.removeBatchAtIndex(pending.idx);
+                showToast(`已迁移 ${pending.count} 个点位并删除批次「${pending.name}」`, 'success');
+            } catch (err) {
+                showToast('迁移失败: ' + (err.message || '未知错误'), 'error');
+            }
+        },
+
+        cancelBatchMigration() {
+            const pending = this.state.pendingBatchDelete;
+            if (!pending) return;
+            this.state.pendingBatchDelete = null;
+            hideModal('batchMigrateConfirmModal');
+            // 用户选择"否"：仅删除批次，关联点位保留原批次值
+            this.removeBatchAtIndex(pending.idx);
+        },
+
+        handleBatchAdd() {
+            this.state.editingBatches = this.state.editingBatches || [];
+            this.state.editingBatches.push('');
+            this.renderBatches();
+            const inputs = document.querySelectorAll('#batchesList .batch-input');
+            if (inputs.length) inputs[inputs.length - 1].focus();
+        },
+
+        async handleBatchesSave() {
+            const batches = (this.state.editingBatches || [])
+                .map(name => String(name || '').trim())
+                .filter(Boolean);
+            const unique = Array.from(new Set(batches));
+            try {
+                const result = await api.updateBatches(unique);
+                this.state.settings = result.settings;
+                this.state.editingBatches = Array.isArray(result.settings.batches)
+                    ? [...result.settings.batches]
+                    : [];
+                this.renderBatches();
+                showToast('批次列表已保存', 'success');
             } catch (err) {
                 showToast('保存失败: ' + (err.message || '未知错误'), 'error');
             }

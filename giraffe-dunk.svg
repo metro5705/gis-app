@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="600" viewBox="0 0 900 600" role="img" aria-labelledby="title description">
+  <title id="title">长颈鹿灌篮</title>
+  <desc id="description">穿着蓝色球衣的长颈鹿跃向篮筐，把篮球扣进篮网。背景是聚光灯下的篮球场。</desc>
+  <defs>
+    <linearGradient id="night" x2="0" y2="1">
+      <stop stop-color="#17264d"/>
+      <stop offset="1" stop-color="#304b79"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#f9d978" stop-opacity=".32"/>
+      <stop offset="1" stop-color="#f9d978" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="floor" x2="0" y2="1">
+      <stop stop-color="#ecae71"/>
+      <stop offset="1" stop-color="#cd775a"/>
+    </linearGradient>
+    <linearGradient id="jersey" x2="1" y2="1">
+      <stop stop-color="#4fd9da"/>
+      <stop offset="1" stop-color="#137bb2"/>
+    </linearGradient>
+    <radialGradient id="ball" cx=".3" cy=".25" r=".8">
+      <stop stop-color="#ffcd6d"/>
+      <stop offset=".62" stop-color="#f6853e"/>
+      <stop offset="1" stop-color="#d45230"/>
+    </radialGradient>
+    <filter id="shadow" x="-.5" y="-.5" width="2" height="2">
+      <feGaussianBlur stdDeviation="11"/>
+    </filter>
+    <clipPath id="ballClip"><circle cx="708" cy="172" r="38"/></clipPath>
+  </defs>
+
+  <!-- Arena and court -->
+  <rect width="900" height="600" fill="url(#night)"/>
+  <circle cx="696" cy="167" r="295" fill="url(#glow)"/>
+  <path d="M100 0 0 332 0 0ZM745 0 900 352 900 0Z" fill="#fff1bb" opacity=".07"/>
+  <path d="M0 367 Q430 292 900 367 V600 H0Z" fill="#203456"/>
+  <path d="M0 415 Q450 358 900 418 V600 H0Z" fill="url(#floor)"/>
+  <path d="M0 476 Q450 411 900 475 M465 409 Q435 505 476 600 M64 600 Q80 522 234 463 M836 600 Q812 518 667 459" fill="none" stroke="#fff2cf" stroke-width="4" opacity=".45"/>
+  <ellipse cx="449" cy="544" rx="315" ry="30" fill="#704b62" opacity=".25" filter="url(#shadow)"/>
+  <g fill="#ffedbe" opacity=".6">
+    <circle cx="68" cy="233" r="3"/><circle cx="125" cy="258" r="2"/>
+    <circle cx="202" cy="218" r="3"/><circle cx="797" cy="290" r="3"/>
+    <circle cx="846" cy="273" r="2"/><circle cx="117" cy="319" r="2"/>
+  </g>
+
+  <!-- Hoop, backboard, and support -->
+  <path d="M856 214 V520" fill="none" stroke="#122440" stroke-width="30" stroke-linecap="round"/>
+  <path d="M856 216 V519" fill="none" stroke="#6688ac" stroke-width="19" stroke-linecap="round"/>
+  <rect x="806" y="75" width="89" height="155" rx="10" fill="#d2e7ee" stroke="#effaff" stroke-width="7" opacity=".91"/>
+  <rect x="820" y="131" width="56" height="58" rx="3" fill="none" stroke="#e46d56" stroke-width="6"/>
+  <path d="M807 211 H772" stroke="#40465a" stroke-width="12" stroke-linecap="round"/>
+  <path d="M718 213 Q758 224 800 213 L784 286 Q755 294 736 285Z" fill="#e7f8f9" opacity=".12"/>
+  <g fill="none" stroke="#e9f8fa" stroke-width="3" opacity=".87">
+    <path d="M720 216 738 284 M740 218 747 289 M760 220 758 292 M780 218 770 289 M799 215 783 284"/>
+    <path d="M729 246 Q757 259 791 244 M735 271 Q758 281 785 270"/>
+  </g>
+
+  <!-- Motion lines -->
+  <g fill="none" stroke="#fff2bf" stroke-width="7" stroke-linecap="round" opacity=".65">
+    <path d="M148 302 202 281 M103 354 162 344 M177 392 215 388"/>
+  </g>
+
+  <!-- Giraffe's tail and airborne legs -->
+  <path d="M315 356 Q241 332 223 264" fill="none" stroke="#e9a94d" stroke-width="15" stroke-linecap="round"/>
+  <path d="M224 264 Q206 244 202 219 Q230 226 238 249 Q236 262 224 264Z" fill="#713e39"/>
+  <path d="M339 389 Q297 429 252 460 L196 441" fill="none" stroke="#d8923e" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M339 389 Q297 429 252 460 L196 441" fill="none" stroke="#f5bd62" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M431 408 Q459 447 462 479 L512 489" fill="none" stroke="#d8923e" stroke-width="37" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M431 408 Q459 447 462 479 L512 489" fill="none" stroke="#f5bd62" stroke-width="27" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M255 440 Q242 449 243 463 M456 459 Q471 464 477 460" fill="none" stroke="#a85d32" stroke-width="9" opacity=".7"/>
+  <path d="M203 421 Q178 418 167 438 Q162 454 179 460 L218 465 Q234 460 233 443Z" fill="#eefaff" stroke="#183b64" stroke-width="5"/>
+  <path d="M494 468 Q508 470 522 486 Q530 500 515 508 L474 506 Q464 492 470 478Z" fill="#eefaff" stroke="#183b64" stroke-width="5"/>
+  <path d="M171 448 224 452 M476 497 518 497" stroke="#22b6c4" stroke-width="6" stroke-linecap="round"/>
+
+  <!-- Body and long neck -->
+  <ellipse cx="385" cy="354" rx="119" ry="76" transform="rotate(-18 385 354)" fill="#d88e3b"/>
+  <ellipse cx="379" cy="344" rx="119" ry="72" transform="rotate(-18 379 344)" fill="#f5bd62"/>
+  <path d="M410 336 Q450 238 519 122 Q529 104 547 105 L569 119 Q573 133 564 150 Q514 240 477 360Z" fill="#d58b39"/>
+  <path d="M415 329 Q454 232 524 123 Q535 108 549 112 L559 125 Q550 157 519 217 L466 348Z" fill="#f7c46d"/>
+  <g fill="#b36a36">
+    <path d="M502 164 Q512 153 524 157 L519 178 502 186Z"/>
+    <path d="M477 212 Q487 202 500 207 L493 228 473 231Z"/>
+    <path d="M450 263 Q464 253 478 259 L468 280 448 282Z"/>
+    <path d="M521 133 Q530 127 540 132 L536 146 523 149Z"/>
+  </g>
+
+  <!-- Far arm behind the jersey -->
+  <path d="M344 309 Q300 271 278 244 L246 214" fill="none" stroke="#ca8137" stroke-width="27" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M342 306 Q304 273 281 246 L247 215" fill="none" stroke="#f6bb5e" stroke-width="19" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M247 215 226 205 M247 215 239 191" stroke="#f6bb5e" stroke-width="11" stroke-linecap="round"/>
+
+  <!-- Uniform -->
+  <path d="M316 292 Q338 305 360 295 Q393 301 422 284 L468 308 Q483 335 485 377 Q447 429 367 422 Q305 415 280 378 Q278 331 316 292Z" fill="url(#jersey)" stroke="#124e7b" stroke-width="5"/>
+  <path d="M308 300 Q336 325 361 306 M428 292 Q446 319 468 311 M288 383 Q385 414 478 382" fill="none" stroke="#b4f5eb" stroke-width="7" opacity=".9"/>
+  <text x="380" y="383" text-anchor="middle" font-family="Arial, sans-serif" font-size="59" font-weight="900" fill="#ecfaf4" stroke="#166891" stroke-width="2" paint-order="stroke">23</text>
+
+  <!-- Reaching arm -->
+  <path d="M454 309 Q518 252 593 208 Q642 179 673 149" fill="none" stroke="#ce8135" stroke-width="36" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M454 306 Q522 248 597 207 Q644 177 673 148" fill="none" stroke="#f6be65" stroke-width="27" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M551 235 Q568 242 578 237" fill="none" stroke="#b86b37" stroke-width="8" stroke-linecap="round"/>
+  <path d="M669 150 Q676 137 687 136 M673 151 Q685 151 695 145 M670 153 Q684 164 691 161" fill="none" stroke="#f6be65" stroke-width="10" stroke-linecap="round"/>
+
+  <!-- Ossicones, ears, face -->
+  <path d="M552 104 546 76 M584 97 588 68" fill="none" stroke="#e8a44c" stroke-width="12" stroke-linecap="round"/>
+  <circle cx="545" cy="73" r="10" fill="#824433"/><circle cx="589" cy="67" r="10" fill="#824433"/>
+  <path d="M534 115 Q514 94 499 105 Q507 126 536 128Z M587 111 Q610 91 627 103 Q617 123 591 126Z" fill="#f6bb62" stroke="#be753c" stroke-width="3"/>
+  <path d="M521 112 Q511 105 506 108 M601 112 Q613 102 621 105" fill="none" stroke="#d68876" stroke-width="6" stroke-linecap="round"/>
+  <path d="M530 137 Q527 110 552 101 Q580 91 604 112 Q623 130 617 153 Q607 170 576 170 L550 160Z" fill="#f7c56f" stroke="#c17a39" stroke-width="3"/>
+  <path d="M600 131 Q633 120 657 139 Q670 153 652 169 Q633 182 606 162Z" fill="#ffe2a1" stroke="#c17a39" stroke-width="3"/>
+  <ellipse cx="628" cy="154" rx="4" ry="3" fill="#9b5b41"/>
+  <path d="M610 161 Q628 175 645 164" fill="none" stroke="#9b5b41" stroke-width="3" stroke-linecap="round"/>
+  <ellipse cx="580" cy="128" rx="12" ry="14" fill="#fffaf0"/>
+  <circle cx="585" cy="130" r="6" fill="#263755"/>
+  <circle cx="587" cy="127" r="2" fill="white"/>
+  <path d="M567 107 Q583 102 593 108" fill="none" stroke="#774838" stroke-width="4" stroke-linecap="round"/>
+  <ellipse cx="604" cy="147" rx="11" ry="6" fill="#ee9c77" opacity=".65"/>
+
+  <!-- Basketball dropping into the rim -->
+  <circle cx="708" cy="172" r="38" fill="url(#ball)" stroke="#a6442d" stroke-width="3"/>
+  <g clip-path="url(#ballClip)" fill="none" stroke="#95432e" stroke-width="3.5">
+    <path d="M670 173 H746 M708 133 V211 M678 145 Q726 172 679 199 M738 145 Q690 172 738 199"/>
+  </g>
+  <path d="M706 213 Q755 224 802 211" fill="none" stroke="#ad3c31" stroke-width="11" stroke-linecap="round"/>
+  <path d="M706 211 Q755 220 802 210" fill="none" stroke="#ff8551" stroke-width="6" stroke-linecap="round"/>
+  <g fill="#fff2ba" opacity=".9">
+    <path d="M764 124 768 110 772 124 786 128 772 132 768 146 764 132 750 128Z"/>
+    <circle cx="659" cy="102" r="4"/><circle cx="792" cy="163" r="3"/>
+  </g>
+</svg>

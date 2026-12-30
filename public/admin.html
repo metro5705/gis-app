@@ -6,10 +6,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>控制台 - GIS点位管理系统</title>
     <meta name="description" content="GIS点位管理系统管理控制台">
-    <link rel="stylesheet" href="css/style.css?v=20260731a">
-    <link rel="stylesheet" href="css/admin.css?v=20260731a">
+    <link rel="stylesheet" href="/css/style.css?v=0.3.6-web2">
+    <link rel="stylesheet" href="/css/admin.css?v=0.3.3-web1">
+    <link rel="stylesheet" href="/css/acceptance-report.css?v=0.3.6-web1">
+    <!-- console-only:start -->
+    <link rel="stylesheet" href="css/admin-table-resize.css?v=20261119a">
+    <link rel="stylesheet" href="css/point-tags.css?v=0.3.3-web1">
+    <!-- console-only:end -->
 </head>
 
+<!-- console-only:start -->
 <script>
     // Apply saved theme immediately to prevent flash
     (function () {
@@ -17,47 +23,101 @@
         document.documentElement.setAttribute('data-theme', savedTheme);
     })();
 </script>
+<!-- console-only:end -->
 
 <body class="admin-body">
     <!-- Header -->
+    <!-- dashboard-header:start -->
     <header class="admin-header">
         <div class="header-left">
-            <a href="/" class="back-link">← 返回地图</a>
+            <!-- console-only:start -->
+            <a href="/" class="back-link" id="returnToMapLink">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5m7 7-7-7 7-7"/></svg>
+                返回地图
+            </a>
             <h1>控制台</h1>
+            <!-- console-only:end -->
+            <h1 class="dashboard-embed-title">看板</h1>
         </div>
         <div class="header-right">
-            <button class="mode-toggle-btn" id="modeToggleBtn" type="button" style="display: none;">施工模式</button>
+            <!-- console-only:start -->
+            <p class="console-default-region" id="consoleDefaultRegion" hidden></p>
+            <!-- console-only:end -->
+            <div class="console-header-controls">
+                <!-- console-only:start -->
+                <details class="console-region-picker" id="consoleRegionPicker" hidden>
+                    <summary>地域筛选 <span id="consoleRegionSummary" aria-live="polite">全部地域</span></summary>
+                    <div class="console-region-panel">
+                        <p class="console-region-hint">勾选一级标签即选中其全部二级标签。点击标签名称展开；不勾选则显示全部地域。</p>
+                        <div class="console-region-options" id="consoleRegionOptions"></div>
+                        <div class="console-region-actions">
+                            <button type="button" class="action-btn" id="resetConsoleRegions">恢复全部</button>
+                            <button type="button" class="action-btn" id="applyConsoleRegions">应用筛选</button>
+                        </div>
+                    </div>
+                </details>
+                <!-- console-only:end -->
+                <button class="mode-toggle-btn" id="modeToggleBtn" type="button" style="display: none;">施工模式</button>
+            </div>
             <span class="username" id="username"></span>
             <span class="user-role" id="userRoleBadge"></span>
         </div>
     </header>
+    <!-- dashboard-header:end -->
 
     <!-- Tab Navigation -->
+    <!-- console-only:start -->
     <nav class="admin-tabs">
         <button class="tab-btn active" data-tab="dashboard" id="dashboardTabBtn">看板</button>
         <button class="tab-btn" data-tab="points">点位管理</button>
-        <button class="tab-btn" data-tab="users" id="usersTabBtn">用户管理</button>
-        <button class="tab-btn" data-tab="logs" id="logsTabBtn">系统日志</button>
+        <button class="tab-btn" data-tab="logs" id="logsTabBtn" hidden>系统日志</button>
         <button class="tab-btn" data-tab="recycleBin" id="recycleBinTabBtn" hidden>回收站</button>
-        <button class="tab-btn" data-tab="settings" id="settingsTabBtn">设置</button>
+        <button class="tab-btn" data-tab="settings" id="settingsTabBtn" hidden>设置</button>
     </nav>
+    <!-- console-only:end -->
 
     <!-- Main Content -->
     <main class="admin-main">
-
         <!-- Dashboard Panel -->
         <div class="panel tab-panel active" id="dashboardPanel">
             <div class="panel-header">
                 <h2>隐患整治看板</h2>
+                <label class="dashboard-view-label" for="dashboardViewMode">显示方式
+                    <select id="dashboardViewMode">
+                        <option value="default">默认</option>
+                        <option value="bar">条形图</option>
+                        <option value="pie">饼图</option>
+                    </select>
+                </label>
             </div>
+            <p id="dashboardEmbedStatus" class="dashboard-embed-status" role="status">正在加载看板…</p>
             <div class="panel-body">
                 <div class="dashboard-section">
                     <h3>进度汇总</h3>
                     <div class="dashboard-grid" id="dashboardColorGrid"></div>
                 </div>
-                <div class="dashboard-section">
+                <div class="dashboard-section" id="dashboardUrgencySection">
                     <h3>派单状态汇总</h3>
                     <div class="dashboard-grid" id="dashboardUrgencyGrid"></div>
+                </div>
+                <div class="dashboard-section" id="dashboardBatchSection">
+                    <h3>批次汇总</h3>
+                    <div class="dashboard-grid" id="dashboardBatchGrid"></div>
+                </div>
+                <div id="acceptanceReport" hidden>
+                    <section class="dashboard-section" aria-labelledby="feeHeading">
+                        <h3 id="feeHeading">施工费统计（元）</h3>
+                        <div id="feeSummary"></div>
+                    </section>
+                    <section class="dashboard-section" aria-labelledby="materialsHeading">
+                        <h3 id="materialsHeading">施工材料统计</h3>
+                        <div class="ar-filters">
+                            <label>批次 <select id="materialsBatch"></select></label>
+                            <div role="group" aria-label="完工月份（可多选）" id="materialsMonths"></div>
+                        </div>
+                        <p class="ar-hint">完工月份可多选。无完工时间时按点位创建月份统计，仅显示合计不为 0 的材料。</p>
+                        <div id="materialsTotals" aria-live="polite"></div>
+                    </section>
                 </div>
                 <div class="dashboard-section" id="dashboardTrendSection">
                     <h3>新增与完工统计</h3>
@@ -67,11 +127,18 @@
         </div>
 
         <!-- Points Panel -->
+        <!-- console-only:start -->
         <div class="panel tab-panel" id="pointsPanel">
             <div class="panel-header">
                 <h2>点位管理</h2>
                 <div class="panel-actions">
                     <input type="file" id="importFile" accept=".json,.xls,.xlsx" style="display: none;">
+                    <button type="button" class="action-btn" id="editPointTagsBtn" hidden>
+                        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                            <path d="M3 3h9l10 10-9 9L3 12zm5 3a2 2 0 1 0 0 4 2 2 0 0 0 0-4" fill-rule="evenodd" />
+                        </svg>
+                        编辑标签
+                    </button>
                     <button class="action-btn" id="importBtn">
                         <svg viewBox="0 0 24 24" fill="currentColor">
                             <path d="M9 16h6v-6h4l-7-7-7 7h4v6zm-4 2h14v2H5v-2z" />
@@ -121,7 +188,7 @@
 
                     <div class="table-filters">
                         <label class="filter-label points-search-label">搜索
-                            <input type="text" id="pointsSearchInput" class="points-search-input" placeholder="搜索名称/进度/派单状态/上报人/备注">
+                            <input type="text" id="pointsSearchInput" class="points-search-input" placeholder="搜索名称/标签/进度/派单状态/上报人/创建者/备注">
                         </label>
                         <label class="filter-label">进度
                             <select id="pointsColorFilter" class="points-filter">
@@ -141,59 +208,43 @@
                                 <option value="minor">待派单</option>
                             </select>
                         </label>
+                        <label class="filter-label">批次
+                            <select id="pointsBatchFilter" class="points-filter">
+                                <option value="">全部</option>
+                            </select>
+                        </label>
+                        <div id="pointsTagFilter" class="point-tag-filter" hidden></div>
                     </div>
                 </div>
-                <table class="data-table" id="pointsTable">
-                    <thead>
-                        <tr>
-                            <th width="72" class="selection-column">选中</th>
-                            <th class="acceptance-visible-column">在验收模式可见</th>
-                            <th>名称</th>
-                            <th>进度</th>
-                            <th class="urgency-column">派单状态</th>
-                            <th>经度</th>
-                            <th>纬度</th>
-                            <th>创建者</th>
-                            <th>创建时间</th>
-                            <th>完工时间</th>
-                            <th>定位</th>
-                        </tr>
-                    </thead>
-                    <tbody id="pointsTableBody">
-                        <!-- Dynamic content -->
-                    </tbody>
-                </table>
+                <div class="table-resize-scroll" role="region" aria-label="点位表格" tabindex="0">
+                    <table class="data-table" id="pointsTable">
+                        <thead>
+                            <tr>
+                                <th width="72" class="selection-column">选中</th>
+                                <th class="acceptance-visible-column">在验收模式可见</th>
+                                <th>名称</th>
+                                <th>进度</th>
+                                <th class="urgency-column">派单状态</th>
+                                <th class="batch-column">批次</th>
+                                <th>经度</th>
+                                <th>纬度</th>
+                                <th>创建者</th>
+                                <th>创建时间</th>
+                                <th>完工时间</th>
+                                <th scope="col" class="construction-fee-column" aria-sort="none" hidden>
+                                    <button type="button" id="pointsFeeSortBtn" class="fee-sort-btn">
+                                        隐患施工费（元）<span class="fee-sort-icon" aria-hidden="true"></span>
+                                    </button>
+                                </th>
+                                <th class="points-action-column">定位</th>
+                            </tr>
+                        </thead>
+                        <tbody id="pointsTableBody">
+                            <!-- Dynamic content -->
+                        </tbody>
+                    </table>
+                </div>
                 <div class="pagination" id="pointsPagination"></div>
-            </div>
-        </div>
-
-        <!-- Users Panel -->
-        <div class="panel tab-panel" id="usersPanel">
-            <div class="panel-header">
-                <h2>用户管理</h2>
-                <button class="action-btn add-btn" id="addUserBtn">
-                    <svg viewBox="0 0 24 24" fill="currentColor">
-                        <path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" />
-                    </svg>
-                    新增用户
-                </button>
-            </div>
-            <div class="panel-body">
-                <table class="data-table users-table" id="usersTable">
-                    <thead>
-                        <tr>
-                            <th>ID</th>
-                            <th>用户名</th>
-                            <th>角色</th>
-                            <th>创建时间</th>
-                            <th>最近登录</th>
-                            <th>操作</th>
-                        </tr>
-                    </thead>
-                    <tbody id="usersTableBody">
-                        <!-- Dynamic content -->
-                    </tbody>
-                </table>
             </div>
         </div>
 
@@ -202,6 +253,7 @@
             <div class="panel-header">
                 <h2>系统日志</h2>
                 <div class="panel-actions">
+                    <input type="text" id="logSearchInput" class="points-search-input" placeholder="搜索用户名/类型/详情">
                     <select id="logTypeFilter" class="log-filter">
                         <option value="">全部类型</option>
                         <option value="login">用户登录</option>
@@ -244,6 +296,7 @@
             <div class="panel-header">
                 <h2>回收站</h2>
                 <div class="panel-actions">
+                    <input type="text" id="recycleBinSearchInput" class="points-search-input recycle-search-input" placeholder="搜索点位名称/删除人/文件名">
                     <button class="action-btn" id="batchDeleteRecycleBinBtn" disabled>批量永久删除</button>
                     <button class="action-btn" id="refreshRecycleBinBtn">刷新</button>
                 </div>
@@ -275,15 +328,39 @@
         <div class="panel tab-panel" id="settingsPanel">
             <div class="panel-header">
                 <h2>系统设置</h2>
-                <div class="panel-actions">
-                    <span class="settings-updated-info" id="settingsUpdatedInfo"></span>
-                </div>
             </div>
             <div class="panel-body settings-panel-body">
 
+                <details class="settings-section" id="mobileLoginVersionsSection">
+                    <summary><h3>移动端登录版本</h3></summary>
+                    <p id="mobileLoginVersionsHint" class="settings-section-desc">填写三段数字（如 0.2.4），留空则不限制该端。仅影响 App 的新登录，不影响网页、微信小程序或已登录会话。提高 iOS 门槛前，请先确认用户能获取对应版本；Android 门槛不得高于已有的正式更新包版本。当前移动端最新版本：<span id="mobileLatestVersion" aria-live="polite">读取中…</span>。</p>
+                    <form id="mobileLoginVersionsForm" class="settings-form" autocomplete="off" aria-describedby="mobileLoginVersionsHint">
+                        <div class="form-group">
+                            <label for="mobileLoginMinIOS">iOS 最低登录版本</label>
+                            <input id="mobileLoginMinIOS" type="text" placeholder="不限制" spellcheck="false" disabled>
+                        </div>
+                        <div class="form-group">
+                            <label for="mobileLoginMinAndroid">Android 最低登录版本</label>
+                            <input id="mobileLoginMinAndroid" type="text" placeholder="不限制" spellcheck="false" disabled>
+                        </div>
+                        <button id="saveMobileLoginVersions" type="submit" class="submit-btn" disabled>保存最低登录版本</button>
+                        <p id="mobileLoginVersionsStatus" class="settings-section-desc" role="status"></p>
+                    </form>
+                </details>
+
+                <details class="settings-section" id="workloadPricesSection">
+                    <summary><h3>验收工作量单价</h3></summary>
+                    <p id="workloadPricesHint" class="settings-section-desc">单价单位为元／各项工作量单位，最多保留 3 位小数。留空按 0 元计；保存后，验收点位和导出使用当前单价计算隐患施工费。</p>
+                    <form id="workloadPricesForm" class="settings-form" autocomplete="off" aria-describedby="workloadPricesHint">
+                        <div id="workloadPriceFields" class="workload-price-fields"></div>
+                        <button id="saveWorkloadPrices" type="submit" class="submit-btn" disabled>保存工作量单价</button>
+                        <p id="workloadPricesStatus" class="settings-section-desc" role="status"></p>
+                    </form>
+                </details>
+
                 <!-- Section 1: 高德地图 API 配置 -->
-                <section class="settings-section">
-                    <h3>高德地图 API 配置</h3>
+                <details class="settings-section">
+                    <summary><h3>高德地图 API 配置</h3></summary>
                     <p class="settings-section-desc">配置保存到服务器本地 <code>.env/config.env</code>，不会写入数据库或 Git。输入框留空表示保留当前值。</p>
                     <form id="amapSettingsForm" class="settings-form">
                         <div class="form-group">
@@ -309,32 +386,32 @@
                         </div>
                         <button type="submit" class="submit-btn">保存 API 配置</button>
                     </form>
-                </section>
+                </details>
 
                 <!-- Section 2: 点位图标颜色 -->
-                <section class="settings-section">
-                    <h3>点位图标颜色</h3>
+                <details class="settings-section">
+                    <summary><h3>点位图标颜色</h3></summary>
                     <p class="settings-section-desc">修改每个图标的<b>外圈</b>（大圆主色）和<b>内圈</b>（高光小圆）颜色。可点击色块选择或直接输入十六进制色值，右侧实时预览。点击"保存颜色配置"将写入 SVG 文件并立即生效。</p>
                     <div class="marker-colors-grid" id="markerColorsGrid"></div>
                     <div class="settings-actions">
                         <button type="button" class="action-btn reset-btn" id="resetMarkerColorsBtn">恢复默认颜色</button>
                         <button type="button" class="submit-btn" id="saveMarkerColorsBtn">保存颜色配置</button>
                     </div>
-                </section>
+                </details>
 
                 <!-- Section 3: 匹配规则 -->
-                <section class="settings-section">
-                    <h3>点位图标匹配规则</h3>
-                    <p class="settings-section-desc">为每个图标配置匹配规则：当点位的进度状态/派单状态满足规则时使用该图标。启用后可添加 1-2 个条件，多条件间可选择<b>且(AND)</b>或<b>或(OR)</b>关系。多条规则按从上到下顺序匹配，第一个命中的图标生效；未启用或都不匹配时回退到默认映射。</p>
+                <details class="settings-section">
+                    <summary><h3>点位图标匹配规则</h3></summary>
+                    <p class="settings-section-desc">为每个图标配置匹配规则：当点位的进度状态/派单状态满足规则时使用该图标。启用后可添加 1-2 个条件，多条件间可选择<b>且(AND)</b>或<b>或(OR)</b>关系。匹配顺序为从左到右、从上到下，第一个命中的图标生效；未启用或都不匹配时回退到默认映射。</p>
                     <div class="marker-rules-list" id="markerRulesList"></div>
                     <div class="settings-actions">
                         <button type="button" class="submit-btn" id="saveMarkerRulesBtn">保存匹配规则</button>
                     </div>
-                </section>
+                </details>
 
                 <!-- Section 4: 地图显示 -->
-                <section class="settings-section">
-                    <h3>地图显示</h3>
+                <details class="settings-section">
+                    <summary><h3>地图显示</h3></summary>
                     <p class="settings-section-desc">调整地图界面中点位标签的显示策略与缩放级别指示器。保存后<b>需刷新地图页面</b>生效（这些配置在地图页加载时读取）。</p>
                     <form id="mapDisplayForm" class="settings-form map-display-form" autocomplete="off">
                         <div class="form-group map-display-checkbox-group">
@@ -365,18 +442,90 @@
                                 <span class="map-display-number-hint">点位总数超过此值时启用视口裁剪（仅显示当前可见区域内的点位）</span>
                             </div>
                         </div>
+                        <div class="form-group">
+                            <label for="mapDisplayDefaultZoom">默认地图缩放</label>
+                            <div class="map-display-number-row">
+                                <input type="number" id="mapDisplayDefaultZoom" min="3" max="20" step="1">
+                                <span class="map-display-number-hint">Web、Android、iOS 三端地图启动时的默认缩放级别（3-20）</span>
+                            </div>
+                        </div>
                         <div class="settings-actions">
                             <button type="button" class="action-btn reset-btn" id="resetMapDisplayBtn">恢复默认</button>
                             <button type="button" class="submit-btn" id="saveMapDisplayBtn">保存地图显示配置</button>
                         </div>
                     </form>
-                </section>
+                </details>
+
+                <!-- Section 5: 点位批次 -->
+                <details class="settings-section">
+                    <summary><h3>点位批次</h3></summary>
+                    <p class="settings-section-desc">维护验收模式下点位可选的"批次"值。可新增、删除或修改条目名称；iOS/Android 会读取此处配置，点位编辑时通过下拉菜单选择。</p>
+                    <div class="batches-list" id="batchesList"></div>
+                    <div class="settings-actions batch-actions">
+                        <button type="button" class="action-btn" id="addBatchBtn">+ 添加批次</button>
+                        <button type="button" class="submit-btn" id="saveBatchesBtn">保存批次列表</button>
+                    </div>
+                </details>
+
+                <!-- 用户、角色与逐字段权限 -->
+                <details class="settings-section">
+                    <summary><h3>用户及权限管理</h3></summary>
+                    <p class="settings-section-desc">分别设置施工和验收模式中，新建与修改点位的角色权限；图片上传和删除分别授权。管理员始终保留系统管理权限。</p>
+                    <div class="settings-permissions-actions">
+                        <button type="button" class="action-btn add-btn" id="addRoleBtn">+ 新增角色</button>
+                    </div>
+                    <div id="rolePermissionsList" aria-live="polite"></div>
+                    <h4>用户列表</h4>
+                    <div class="settings-permissions-actions">
+                        <button type="button" class="action-btn add-btn" id="addUserBtn">+ 新增用户</button>
+                    </div>
+                    <div class="settings-table-wrap">
+                        <table class="data-table users-table" id="usersTable">
+                            <thead>
+                                <tr>
+                                    <th>ID</th>
+                                    <th>用户名</th>
+                                    <th>角色</th>
+                                    <th>地域权限</th>
+                                    <th>创建时间</th>
+                                    <th>最近登录</th>
+                                    <th>操作</th>
+                                </tr>
+                            </thead>
+                            <tbody id="usersTableBody"></tbody>
+                        </table>
+                    </div>
+                </details>
+
+                <details class="settings-section region-settings">
+                    <summary><h3>地域标签管理</h3></summary>
+                    <p class="settings-section-desc">点击一级标签展开或折叠全部二级标签。更换归属后，按一级地域授予的权限会随层级调整。</p>
+                    <form id="addRegionForm" class="region-create">
+                        <h4>新建地域标签</h4>
+                        <fieldset class="region-fields" disabled aria-label="新建地域标签">
+                            <label class="region-field">地域名称 <input name="name" required maxlength="40" placeholder="输入标签名称"></label>
+                            <label class="region-field">标签层级
+                                <select name="level"><option value="2">二级标签</option><option value="1">一级标签</option></select>
+                            </label>
+                            <label class="region-field">归属一级标签
+                                <select name="parent_id" required><option value="">请选择</option></select>
+                            </label>
+                            <label class="region-field">中心经度 <input name="lng" type="number" step="any" min="-180" max="180" required placeholder="-180 至 180"></label>
+                            <label class="region-field">中心纬度 <input name="lat" type="number" step="any" min="-90" max="90" required placeholder="-90 至 90"></label>
+                            <div class="region-actions"><button class="action-btn add-btn" type="submit">添加地域</button></div>
+                        </fieldset>
+                    </form>
+                    <p id="regionStatus" class="region-status" role="status">正在加载地域标签…</p>
+                    <div id="regionsList" class="regions-list"></div>
+                </details>
 
             </div>
         </div>
+        <!-- console-only:end -->
     </main>
 
     <!-- Add/Edit User Modal -->
+    <!-- console-only:start -->
     <div class="modal" id="userModal">
         <div class="modal-content">
             <div class="modal-header">
@@ -399,13 +548,15 @@
                     <select id="userRole" required>
                         <option value="normal">普通用户</option>
                         <option value="advanced">高级用户</option>
-                        <option value="admin">管理员</option>
+                        <option value="manager">管理员</option>
+                        <option value="admin" hidden>超级管理员</option>
                     </select>
                 </div>
-                <div class="form-group">
-                    <label>地域标签</label>
-                    <div class="region-checkbox-grid" id="userRegions"></div>
-                </div>
+                <fieldset class="user-region-fieldset" aria-describedby="userRegionsHint">
+                    <legend>地域标签</legend>
+                    <p class="user-region-hint" id="userRegionsHint">点击一级地域展开或折叠，折叠不会取消已选标签。勾选一级地域会授予其下的地域权限。</p>
+                    <div id="userRegions"></div>
+                </fieldset>
                 <div class="form-group">
                     <label for="userDefaultRegion">默认地域</label>
                     <select id="userDefaultRegion" required></select>
@@ -414,6 +565,28 @@
             </form>
         </div>
     </div>
+
+    <dialog id="pointTagsDialog" aria-labelledby="pointTagTitle" aria-describedby="pointTagHint">
+        <h2 id="pointTagTitle">编辑点位标签</h2>
+        <fieldset id="pointTagFields" disabled>
+            <div class="tag-region-row">
+                <label for="pointTagRegion">标签地域</label>
+                <select id="pointTagRegion"></select>
+            </div>
+            <div class="tag-limit-row">
+                <label for="pointTagLimit">每点最多标签数</label>
+                <input id="pointTagLimit" type="number" inputmode="numeric" min="1" max="24" step="1" required>
+                <button type="button" id="addPointTag">+ 新增标签</button>
+            </div>
+            <p id="pointTagHint">只保存所选地域的标签，施工和验收共用。每点上限适用于所有地域，下调不会删除已有标签。名称限 1–24 个字符。</p>
+            <div id="pointTagRows"></div>
+        </fieldset>
+        <p id="pointTagMessage" role="status"></p>
+        <div class="tag-dialog-actions">
+            <button type="button" id="cancelPointTags">取消</button>
+            <button type="button" id="savePointTags" disabled>保存</button>
+        </div>
+    </dialog>
 
     <div class="modal" id="pointRegionModal">
         <div class="modal-content">
@@ -426,6 +599,7 @@
                 <div class="form-group">
                     <label for="pointRegionSelect">地域</label>
                     <select id="pointRegionSelect" required></select>
+                    <p class="hint">变更地域后，原地域的标签将不再关联此点位。</p>
                 </div>
                 <button type="submit" class="submit-btn">保存</button>
             </form>
@@ -460,18 +634,75 @@
                         <option value="minor" selected>待派单</option>
                     </select>
                 </div>
+                <div class="form-group" id="batchStatusBatchGroup" style="display: none;">
+                    <label class="checkbox-label batch-status-toggle" for="batchStatusBatchEnabled">
+                        <input type="checkbox" id="batchStatusBatchEnabled">
+                        <span>修改批次</span>
+                    </label>
+                    <label for="batchStatusBatch">批次</label>
+                    <select id="batchStatusBatch" disabled>
+                        <option value="">未指定批次</option>
+                    </select>
+                </div>
                 <button type="submit" class="submit-btn">保存</button>
             </form>
         </div>
     </div>
 
-    <div class="modal" id="dashboardDetailModal">
+    <div class="modal" id="batchMigrateConfirmModal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2>删除批次</h2>
+                <button class="close-btn" data-modal="batchMigrateConfirmModal">×</button>
+            </div>
+            <p class="hint" id="batchMigrateConfirmText"></p>
+            <div class="form-group batch-migrate-actions">
+                <button type="button" class="action-btn" id="batchMigrateNoBtn">否，仅删除批次</button>
+                <button type="button" class="submit-btn" id="batchMigrateYesBtn">是，迁移点位</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal" id="batchMigrateTargetModal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2>迁移关联点位</h2>
+                <button class="close-btn" data-modal="batchMigrateTargetModal">×</button>
+            </div>
+            <p class="hint" id="batchMigrateTargetHint"></p>
+            <div class="form-group">
+                <label for="batchMigrateTargetSelect">迁移到批次</label>
+                <select id="batchMigrateTargetSelect"></select>
+            </div>
+            <div class="form-group batch-migrate-actions">
+                <button type="button" class="action-btn" id="batchMigrateTargetCancelBtn">取消</button>
+                <button type="button" class="submit-btn" id="batchMigrateTargetConfirmBtn">确认迁移</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- console-only:end -->
+    <div class="modal" id="dashboardDetailModal" role="dialog" aria-modal="true" aria-labelledby="dashboardDetailTitle">
         <div class="modal-content dashboard-detail-modal">
             <div class="modal-header">
                 <h2 id="dashboardDetailTitle">点位明细</h2>
-                <button class="close-btn" data-modal="dashboardDetailModal">×</button>
+                <button class="close-btn" data-modal="dashboardDetailModal" aria-label="关闭">×</button>
             </div>
             <div class="panel-body">
+                <div class="dashboard-cross-section" id="dashboardCrossSection" style="display: none;">
+                    <h3 id="dashboardCrossTitle"></h3>
+                    <div class="dashboard-grid" id="dashboardCrossGrid"></div>
+                </div>
+                <table class="data-table dashboard-mobile-detail-table" aria-labelledby="dashboardDetailTitle">
+                    <thead>
+                        <tr>
+                            <th scope="col">段落名称</th>
+                            <th scope="col">修改时间</th>
+                            <th scope="col" class="dashboard-mobile-locate-column">定位</th>
+                        </tr>
+                    </thead>
+                    <tbody id="dashboardMobileDetailTableBody"></tbody>
+                </table>
                 <table class="data-table" id="dashboardDetailTable">
                     <thead>
                         <tr>
@@ -480,7 +711,7 @@
                             <th class="detail-urgency-column">派单状态</th>
                             <th class="detail-lng-column">经度</th>
                             <th class="detail-lat-column">纬度</th>
-                            <th class="detail-creator-column">创建者</th>
+                            <th class="detail-creator-column">修改者</th>
                             <th id="dashboardDetailTimeHeader" class="detail-time-column">创建时间</th>
                             <th class="detail-action-column">定位</th>
                         </tr>
@@ -491,15 +722,41 @@
         </div>
     </div>
 
+    <dialog id="reviewList" class="ar-dialog" aria-labelledby="reviewTitle">
+        <header><h2 id="reviewTitle"></h2><button type="button" data-close aria-label="关闭明细">×</button></header>
+        <div class="ar-scroll" id="reviewRows"></div>
+        <p class="ar-note" role="status"></p>
+    </dialog>
+    <dialog id="reviewPoint" class="ar-dialog" aria-labelledby="reviewPointTitle">
+        <header><h2 id="reviewPointTitle"></h2><button type="button" data-close aria-label="关闭点位">×</button></header>
+        <div class="ar-scroll" id="reviewBody"></div>
+        <p class="ar-note" role="status"></p>
+        <footer></footer>
+    </dialog>
+
     <!-- Toast -->
 <div class="toast-container" id="toast"></div>
 
-    <script src="js/view-mode.js?v=20260410a"></script>
-    <script src="js/acceptance-workload.js?v=20260410a"></script>
-    <script src="js/api.js?v=20260731a"></script>
-    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
-    <script src="js/settings.js?v=20260618b"></script>
-    <script src="js/admin.js?v=20260811a"></script>
+    <script src="/js/view-mode.js?v=20261205-map-return"></script>
+    <script src="/js/acceptance-workload.js?v=0.3.6-web2"></script>
+    <script src="/js/construction-materials.js?v=0.3.6-web2"></script>
+    <script src="/js/acceptance-stats.js?v=0.3.6-web1"></script>
+    <script src="/js/acceptance-report.js?v=0.3.6-web2"></script>
+    <!-- console-only:start -->
+    <script src="/js/map-return-state.js?v=20261216-tags"></script>
+    <script src="/js/api.js?v=0.3.6-web1"></script>
+    <script src="js/point-tags.js?v=0.3.3-web1"></script>
+    <script src="js/admin-point-tags.js?v=0.3.3-web1"></script>
+    <script src="js/vendor/xlsx.full.min.js?v=0.20.3"></script>
+    <script src="js/settings.js?v=20261119e"></script>
+    <script src="js/mobile-login-versions.js?v=20261216"></script>
+    <script src="js/workload-prices.js?v=20261206a"></script>
+    <!-- console-only:end -->
+    <script src="/js/admin.js?v=0.3.6-web1"></script>
+    <!-- console-only:start -->
+    <script src="js/admin-configuration.js?v=20261208-roles-workload"></script>
+    <script src="js/admin-table-resize.js?v=20261119a"></script>
+    <!-- console-only:end -->
 </body>
 
 </html>

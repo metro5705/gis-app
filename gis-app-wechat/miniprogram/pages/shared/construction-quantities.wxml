@@ -1,0 +1,23 @@
+<view wx:if="{{completionOpen}}" class="quantity-overlay">
+  <view class="quantity-dialog" role="dialog" aria-label="施工工作量与施工消耗材料填写">
+    <view class="quantity-title">施工工作量与施工消耗材料填写</view>
+    <scroll-view class="quantity-body" scroll-y>
+      <view class="quantity-heading">工作量</view>
+      <view class="quantity-field" wx:for="{{completionWorkload}}" wx:key="key">
+        <text>{{item.label}}</text>
+        <input type="digit" maxlength="8" value="{{item.value}}" placeholder="0" aria-label="{{item.label}}"
+          data-group="workload" data-index="{{index}}" bindinput="onCompletionInput" disabled="{{completionSaving}}" />
+      </view>
+      <view class="quantity-heading quantity-divider">施工材料</view>
+      <view class="quantity-field" wx:for="{{completionMaterials}}" wx:key="key">
+        <text>{{item.label}}</text>
+        <input type="{{item.type}}" maxlength="8" value="{{item.value}}" placeholder="0" aria-label="{{item.label}}"
+          data-group="materials" data-index="{{index}}" bindinput="onCompletionInput" disabled="{{completionSaving}}" />
+      </view>
+      <button class="btn ghost quantity-skip" bindtap="skipCompletionQuantities" disabled="{{completionSaving}}">跳过</button>
+    </scroll-view>
+    <view wx:if="{{completionError}}" class="quantity-error" role="alert">{{completionError}}</view>
+    <button class="btn primary quantity-save" bindtap="saveCompletionQuantities" loading="{{completionSaving}}"
+      disabled="{{completionSaving || !completionHasEntry}}">保存</button>
+  </view>
+</view>

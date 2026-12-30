@@ -18,14 +18,30 @@
         return VALID_MODES.includes(mode) ? mode : DEFAULT_MODE;
     }
 
+    let memoryMode = DEFAULT_MODE;
+    let useMemoryMode = false;
+
     function getViewMode() {
-        return normalizeViewMode(sessionStorage.getItem(STORAGE_KEY));
+        if (!useMemoryMode) {
+            try {
+                memoryMode = normalizeViewMode(sessionStorage.getItem(STORAGE_KEY));
+            } catch {
+                useMemoryMode = true;
+            }
+        }
+        return memoryMode;
     }
 
     function setViewMode(value) {
-        const mode = normalizeViewMode(value);
-        sessionStorage.setItem(STORAGE_KEY, mode);
-        return mode;
+        memoryMode = normalizeViewMode(value);
+        if (!useMemoryMode) {
+            try {
+                sessionStorage.setItem(STORAGE_KEY, memoryMode);
+            } catch {
+                useMemoryMode = true;
+            }
+        }
+        return memoryMode;
     }
 
     window.PointViewMode = {

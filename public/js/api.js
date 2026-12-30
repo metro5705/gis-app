@@ -1,6 +1,116 @@
 ﻿// API Client
 const API_BASE = '/api';
 
+const POINT_REQUIREMENTS_CODE = 'POINT_REQUIREMENTS_UNMET';
+const REQUIREMENT_STAGE_LABELS = {
+    before: '整改前图片/视频',
+    after: '整改后图片/视频',
+    after_photo: '整改后照片',
+    acceptance: '验收图片/视频',
+    rectification: '遗留问题整改',
+    acceptance_workload: '验收工作量'
+};
+
+/**
+ * 服务端返回的 422 缺项校验错误。保留 code/can_override/missing，
+ * 以便页面在可强制保存时弹出确认、不可强制时展示可操作提示。
+ */
+class ApiError extends Error {
+    constructor(message, details = {}) {
+        super(message || '请求失败');
+        this.name = 'ApiError';
+        this.status = Number(details.status) || 0;
+        this.code = typeof details.code === 'string' ? details.code : '';
+        this.canOverride = details.canOverride === true;
+        this.missing = Array.isArray(details.missing) ? details.missing.slice() : [];
+        this.data = details.data || null;
+    }
+
+    get isPointRequirementsUnmet() {
+        return this.code === POINT_REQUIREMENTS_CODE;
+    }
+}
+
+function isPointRequirementsUnmetError(error) {
+    if (!error) return false;
+    if (error.code === POINT_REQUIREMENTS_CODE) return true;
+    return !!(error.data && error.data.code === POINT_REQUIREMENTS_CODE);
+}
+
+function canOverridePointRequirements(error) {
+    if (!isPointRequirementsUnmetError(error)) return false;
+    if (error.canOverride === true) return true;
+    return !!(error.data && error.data.can_override === true);
+}
+
+function describeMissingPointRequirements(missing) {
+    if (!Array.isArray(missing) || missing.length === 0) return '';
+    const seen = new Set();
+
+    return missing.map(item => {
+        if (item === undefined || item === null) return '';
+        if (typeof item === 'string') {
+            const key = item.trim();
+            return REQUIREMENT_STAGE_LABELS[key] || key;
+        }
+        if (typeof item !== 'object') return String(item).trim();
+
+        let text = '';
+        if (Array.isArray(item.stages) && item.stages.length > 0) {
+            const stages = item.stages
+                .map(stage => REQUIREMENT_STAGE_LABELS[stage] || String(stage))
+                .join('、');
+            text = item.point_name ? `${item.point_name}：缺少${stages}` : `缺少${stages}`;
+        } else if (item.stage) {
+            text = item.message || `缺少${REQUIREMENT_STAGE_LABELS[item.stage] || item.stage}`;
+        }
+
+        if (!text) {
+            text = item.message || item.label || item.detail || item.reason || item.name || item.field || '';
+        }
+        if (!text) {
+            try {
+                text = JSON.stringify(item);
+            } catch (err) {
+                text = String(item);
+            }
+        }
+        return String(text || '').trim();
+    }).filter(text => {
+        if (!text || seen.has(text)) return false;
+        seen.add(text);
+        return true;
+    }).join('；');
+}
+
+function formatPointRequirementError(error) {
+    const base = (error && error.message) || '缺少必要材料，操作被服务器拒绝';
+    const missingText = describeMissingPointRequirements(error && error.missing);
+    if (!missingText || base.includes(missingText)) return base;
+    return `${base}（缺项：${missingText}）`;
+}
+
+function buildPointRequirementConfirmMessage(error) {
+    const base = (error && error.message) || '当前操作缺少必要材料，服务器拒绝了本次保存。';
+    const missingText = describeMissingPointRequirements(error && error.missing);
+    const detail = missingText && !base.includes(missingText) ? `\n\n缺项：${missingText}` : '';
+    return `${base}${detail}\n\n继续将强制保存并跳过该检查，是否继续？`;
+}
+
+const PointRequirements = Object.freeze({
+    code: POINT_REQUIREMENTS_CODE,
+    isUnmet: isPointRequirementsUnmetError,
+    canOverride: canOverridePointRequirements,
+    describeMissing: describeMissingPointRequirements,
+    formatError: formatPointRequirementError,
+    buildConfirmMessage: buildPointRequirementConfirmMessage
+});
+
+if (typeof window !== 'undefined') {
+    window.PointRequirements = PointRequirements;
+    window.ApiError = ApiError;
+}
+
 class ApiClient {
     constructor() {
         this.token = localStorage.getItem('token');
@@ -62,9 +172,21 @@ class ApiClient {
         return { error: text };
     }
 
+    createApiError(status, data = {}) {
+        const payload = data && typeof data === 'object' ? data : { error: String(data || '') };
+        return new ApiError(payload.error || '请求失败', {
+            status,
+            code: payload.code,
+            canOverride: payload.can_override === true,
+            missing: payload.missing,
+            data: payload
+        });
+    }
+
     async request(endpoint, options = {}) {
+        const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
         const headers = {
-            'Content-Type': 'application/json',
+            ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
             ...options.headers
         };
 
@@ -80,7 +202,7 @@ class ApiClient {
         const data = await this.parseResponseData(response);
 
         if (!response.ok) {
-            throw new Error(data.error || '请求失败');
+            throw this.createApiError(response.status, data);
         }
 
         return data;
@@ -142,12 +264,39 @@ class ApiClient {
     }
 
     // Points
-    async getPoints(color = '', urgency = '') {
+    getPointTagConfig() {
+        return this.request('/points/tags/config', { cache: 'no-store' });
+    }
+
+    updatePointTagConfig(config) {
+        return this.request('/points/tags/config', { method: 'PUT', body: JSON.stringify(config) });
+    }
+
+    async getPoints(color = '', urgency = '', batch = '', tagIds = []) {
         const params = this.appendViewMode(new URLSearchParams());
         this.appendMultiValueParams(params, 'color', color);
         this.appendMultiValueParams(params, 'urgency', urgency);
+        this.appendMultiValueParams(params, 'batch', batch);
+        if (tagIds.length) params.set('tag_ids', tagIds.join(','));
         const query = params.toString();
         return this.request(`/points${query ? `?${query}` : ''}`);
+    }
+
+    appendConsoleRegions(params, regions) {
+        for (const name of regions) params.append('region', name);
+        return params;
+    }
+
+    async getConsolePoints(regions = []) {
+        const params = this.appendConsoleRegions(this.appendViewMode(new URLSearchParams()), regions);
+        return this.request(`/points/console?${params}`);
+    }
+
+    reviewConsoleWorkload(id, expected, change, regions) {
+        const params = this.appendConsoleRegions(new URLSearchParams({ view_mode: 'acceptance' }), regions);
+        return this.request(`/points/console/${encodeURIComponent(id)}/workload-review?${params}`, {
+            method: 'PUT', body: JSON.stringify({ expected_workload: expected, ...change })
+        });
     }
 
     async getPoint(id) {
@@ -155,17 +304,69 @@ class ApiClient {
         return this.request(`/points/${id}?${params.toString()}`);
     }
 
-    async createPoint(data) {
+    buildCreatePointFormData(data, beforeMedia = []) {
+        const formData = new FormData();
+        formData.append('point', JSON.stringify(data));
+        (Array.isArray(beforeMedia) ? beforeMedia : []).forEach(file => {
+            if (!file) return;
+            formData.append('before_media', file, file.name || 'before-media');
+        });
+        return formData;
+    }
+
+    /**
+     * 创建点位。带整改前媒体时使用 multipart，前后端一次请求完成点位与附件保存；
+     * 不带附件时仍使用 JSON（覆盖“无附件即无需上传”及管理员强制保存场景）。
+     */
+    async createPoint(data = {}, options = {}) {
+        const normalizedOptions = Array.isArray(options) ? { beforeMedia: options } : (options || {});
+        const beforeMedia = Array.isArray(normalizedOptions.beforeMedia)
+            ? normalizedOptions.beforeMedia.filter(Boolean)
+            : [];
+        const payload = { ...data, view_mode: this.getViewMode() };
+        delete payload.force_requirements;
+        if (normalizedOptions.forceRequirements === true || (data && data.force_requirements === true)) {
+            payload.force_requirements = true;
+        }
+
+        if (beforeMedia.length > 0) {
+            return this.request('/points', {
+                method: 'POST',
+                body: this.buildCreatePointFormData(payload, beforeMedia)
+            });
+        }
+
         return this.request('/points', {
             method: 'POST',
-            body: JSON.stringify({ ...data, view_mode: this.getViewMode() })
+            body: JSON.stringify(payload)
         });
     }
 
-    async updatePoint(id, data) {
+    async updatePoint(id, data = {}, options = {}) {
+        const payload = { ...data, view_mode: this.getViewMode() };
+        const forceRequirements = (options && options.forceRequirements === true)
+            || (data && data.force_requirements === true);
+        delete payload.force_requirements;
+        if (forceRequirements === true) {
+            payload.force_requirements = true;
+        }
         return this.request(`/points/${id}`, {
             method: 'PUT',
-            body: JSON.stringify({ ...data, view_mode: this.getViewMode() })
+            body: JSON.stringify(payload)
+        });
+    }
+
+    quickFillAcceptanceWorkload(id, { acceptance_workload, construction_materials }) {
+        return this.request(`/points/${encodeURIComponent(id)}/acceptance-workload?view_mode=acceptance`, {
+            method: 'PUT',
+            body: JSON.stringify({ acceptance_workload, construction_materials })
+        });
+    }
+
+    async updateAcceptanceIssue(id, acceptanceIssue) {
+        return this.request(`/points/${encodeURIComponent(id)}/acceptance-issue?view_mode=construction`, {
+            method: 'PUT',
+            body: JSON.stringify({ acceptance_issue: acceptanceIssue })
         });
     }
 
@@ -175,33 +376,31 @@ class ApiClient {
         });
     }
 
-    async exportPoints(ids = []) {
-        const params = this.appendViewMode(new URLSearchParams());
+    async exportPoints(ids = [], regions = []) {
+        const params = this.appendConsoleRegions(this.appendViewMode(new URLSearchParams()), regions);
         this.appendMultiValueParams(params, 'id', ids);
-        return this.request(`/points/export${params.toString() ? `?${params.toString()}` : ''}`);
+        return this.request(`/points/console/export?${params}`);
     }
 
-    async importPoints(pointsData) {
+    async importPoints(pointsData, options = {}) {
+        const payload = { points: pointsData, view_mode: this.getViewMode() };
+        if (options && options.forceRequirements === true) {
+            payload.force_requirements = true;
+        }
         return this.request('/points/batch', {
             method: 'POST',
-            body: JSON.stringify({ points: pointsData, view_mode: this.getViewMode() })
-        });
-    }
-
-    async parseWatermarkUrl(url) {
-        return this.request('/points/parse-watermark-url', {
-            method: 'POST',
-            body: JSON.stringify({ url })
+            body: JSON.stringify(payload)
         });
     }
 
     async parseWatermarkImage(file) {
         const formData = new FormData();
         formData.append('image', file);
+        const params = this.appendViewMode(new URLSearchParams({ partial: '1' }));
 
         let response;
         try {
-            response = await fetch(`${API_BASE}/points/parse-watermark-image?${this.appendViewMode(new URLSearchParams()).toString()}`, {
+            response = await fetch(`${API_BASE}/points/parse-watermark-image?${params}`, {
                 method: 'POST',
                 headers: this.token ? { 'Authorization': `Bearer ${this.token}` } : {},
                 body: formData
@@ -216,7 +415,7 @@ class ApiClient {
 
         const data = await this.parseResponseData(response, '水印图片识别失败');
         if (!response.ok) {
-            throw new Error(data.error || '水印图片识别失败');
+            throw this.createApiError(response.status, data);
         }
         return data;
     }
@@ -229,9 +428,26 @@ class ApiClient {
     }
 
     async batchUpdatePointStatus(ids, data = {}) {
+        const payload = { ids, ...data };
+        delete payload.force_requirements;
+        if (data && data.force_requirements === true) {
+            payload.force_requirements = true;
+        }
         return this.request(`/points/batch/status?${this.appendViewMode(new URLSearchParams()).toString()}`, {
             method: 'PUT',
-            body: JSON.stringify({ ids, ...data })
+            body: JSON.stringify(payload)
+        });
+    }
+
+    async getBatchUsage(name = '') {
+        const params = new URLSearchParams({ name });
+        return this.request(`/points/batch/usage?${params.toString()}`);
+    }
+
+    async migrateBatch(from = '', to = '') {
+        return this.request('/points/batch/migrate', {
+            method: 'PUT',
+            body: JSON.stringify({ from, to })
         });
     }
 
@@ -257,7 +473,7 @@ class ApiClient {
 
         const data = await this.parseResponseData(response, '上传失败');
         if (!response.ok) {
-            throw new Error(data.error || '上传失败');
+            throw this.createApiError(response.status, data);
         }
         return data;
     }
@@ -268,9 +484,30 @@ class ApiClient {
         });
     }
 
+    // Watermark captures have their own API; the Web client never creates them.
+    getWatermarkOwners() {
+        return this.request('/watermarks/owners');
+    }
+
+    getWatermarkPoints(ownerId) {
+        const query = ownerId ? `?${new URLSearchParams({ owner_id: ownerId })}` : '';
+        return this.request(`/watermarks/points${query}`);
+    }
+
+    getWatermarkPhotos(pointId, cursor) {
+        const query = new URLSearchParams({ limit: 12 });
+        if (cursor) query.set('before', cursor);
+        return this.request(`/watermarks/points/${encodeURIComponent(pointId)}/photos?${query}`);
+    }
+
+    deleteWatermarkPhoto(photoId) {
+        return this.request(`/watermarks/photos/${encodeURIComponent(photoId)}`, { method: 'DELETE' });
+    }
+
     // Users (Admin)
-    async getUsers() {
-        return this.request('/users');
+    async getUsers(regions = []) {
+        const query = this.appendConsoleRegions(new URLSearchParams(), regions).toString();
+        return this.request(`/users${query ? `?${query}` : ''}`);
     }
 
     async createUser(data) {
@@ -294,15 +531,19 @@ class ApiClient {
     }
 
     // Logs (Admin only)
-    async getLogs(page = 1, limit = 50, type = '') {
-        const params = new URLSearchParams({ page, limit });
+    async getLogs(page = 1, limit = 50, type = '', search = '', regions = []) {
+        const params = this.appendConsoleRegions(new URLSearchParams({ page, limit }), regions);
         if (type) params.append('type', type);
+        if (search) params.append('search', search);
         return this.request(`/logs?${params.toString()}`);
     }
 
     // Recycle bin (Admin only)
-    async getRecycleBinItems() {
-        return this.request('/recycle-bin');
+    async getRecycleBinItems(search = '', regions = []) {
+        const params = this.appendConsoleRegions(new URLSearchParams(), regions);
+        if (search) params.set('q', search);
+        const query = params.toString();
+        return this.request(`/recycle-bin${query ? `?${query}` : ''}`);
     }
 
     async restoreRecycleBinItem(id) {
@@ -329,8 +570,30 @@ class ApiClient {
         return this.request('/settings');
     }
 
+    async getMobileLoginVersions() {
+        return this.request('/settings/mobile-login-versions');
+    }
+
+    async updateMobileLoginVersions(versions) {
+        return this.request('/settings/mobile-login-versions', {
+            method: 'PUT',
+            body: JSON.stringify(versions)
+        });
+    }
+
     async getPublicSettings() {
         return this.request('/settings/public');
+    }
+
+    async getAcceptanceWorkloadPrices() {
+        return this.request('/settings/acceptance-workload-prices');
+    }
+
+    async updateAcceptanceWorkloadPrices(prices) {
+        return this.request('/settings/acceptance-workload-prices', {
+            method: 'PUT',
+            body: JSON.stringify({ prices })
+        });
     }
 
     async updateAmapSettings(payload = {}) {
@@ -358,6 +621,13 @@ class ApiClient {
         return this.request('/settings/map-display', {
             method: 'PUT',
             body: JSON.stringify({ map_display: mapDisplay })
+        });
+    }
+
+    async updateBatches(batches = []) {
+        return this.request('/settings/batches', {
+            method: 'PUT',
+            body: JSON.stringify({ batches })
         });
     }
 }

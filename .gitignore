@@ -2,6 +2,7 @@
 node_modules/
 
 # Local configuration and credentials
+.env/
 .env
 .env.*
 !.env.example
@@ -13,12 +14,17 @@ node_modules/
 *.key
 *.mobileprovision
 
-# Runtime data
-db/*.db
-db/*.db.*
-public/uploads/
-logs/
+# Runtime data and user uploads
+/db/**/*.db
+/db/**/*.db.*
+/db/watermark-media/
+/public/uploads/
+/logs/
 *.log
+
+# Mobile projects are maintained outside this repository
+/gis-app-android/
+/gis-app-ios/
 
 # Build output and caches
 .tmp/
@@ -28,11 +34,11 @@ DerivedData/
 *.xcarchive
 *.ipa
 *.apk
-!public/downloads/android/*.apk
-/public/downloads/android/gis-app-android-0.0.1.apk
-/public/downloads/android/gis-app-android-0.0.2.apk
-/public/downloads/android/gis-app-android-0.0.3.apk
-/public/downloads/android/gis-app-android-0.0.4.apk
+/public/downloads/android/*.apk
+
+# WeChat IDE-local project metadata
+/gis-app-wechat/project.config.json
+/gis-app-wechat/project.private.config.json
 
 # IDE and platform-specific user state
 .idea/
