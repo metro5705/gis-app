@@ -1,8 +1,0 @@
-{
-  "navigationBarTitleText": "点位详情",
-  "enablePullDownRefresh": true,
-  "backgroundTextStyle": "dark",
-  "navigationBarBackgroundColor": "#f2f2f7",
-  "navigationBarTextStyle": "black",
-  "usingComponents": {}
-}
